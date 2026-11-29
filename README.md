@@ -59,6 +59,7 @@ When `getQuote` fails, the AI works out the `Quote` it should have returned. The
 - [MCP servers](docs/mcp-servers.md)
 - [Redaction](docs/redaction.md)
 - [Cancellation](docs/cancellation.md): abort signals and timeouts
+- [Limiting investigations](docs/limiter.md): caps on provider calls during error bursts
 - [Monitoring](docs/monitoring.md): callbacks and logging
 - [Schemas](docs/schemas.md)
 - [Providers](docs/providers.md)

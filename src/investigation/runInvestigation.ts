@@ -1,7 +1,7 @@
 import { withDeadline } from '../abort/withDeadline'
 import { runAiInvestigation } from './aiInvestigation/runAiInvestigation'
 import { buildInvestigationContext } from './investigationContext'
-import { TrypatchFatalError } from '../errors'
+import { TrypatchFatalError, TrypatchLimitedError } from '../errors'
 import type { Logger } from '../logger'
 import type { Schema } from '../schema/types'
 import type { CallTiming, InvestigationContext, MethodDescriptor, TrypatchOptions } from '../types'
@@ -51,6 +51,12 @@ export async function runInvestigation<
     } catch (investigationError) {
         // Whoever controls a signal handles its abort.
         signal?.throwIfAborted()
+
+        // An expected skip under load, so it's a warning rather than an investigation failure.
+        if (investigationError instanceof TrypatchLimitedError) {
+            logger.warn(`[ssandir/trypatch] Investigation skipped, rethrowing the original error: ${investigationError.message}`, investigationError)
+            throw error
+        }
 
         if (investigationError instanceof TrypatchFatalError) {
             throw investigationError

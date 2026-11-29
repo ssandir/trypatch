@@ -3,6 +3,7 @@ import type { LoggingOptions } from './logger'
 import type { Tool, ToolParameters } from './investigation/aiInvestigation/tools'
 import type { InvestigationProviderConfig } from './investigation/aiInvestigation/providers/types'
 import type { McpServerConfig } from './investigation/aiInvestigation/mcp/types'
+import type { InvestigationLimiterLike } from './investigation/aiInvestigation/limiter'
 import type { Schema, SchemaInfer } from './schema/types'
 
 export type AnyMethod = (this: unknown, ...args: unknown[]) => unknown
@@ -187,6 +188,11 @@ export type AiInvestigationOptions<
     resultTools?: ResultTool<ResultSchema, ToolContext>[]
     /** Custom error classes the AI can throw during investigation. */
     customErrors?: CustomErrorDefinition[]
+    /**
+     * Caps this decorator's provider calls, e.g. an {@link InvestigationLimiter} shared with other decorators. When it has
+     * no free slot, the investigation is skipped with a warning and the method rethrows its original error.
+     */
+    limiter?: InvestigationLimiterLike
     /**
      * Called with the AI's outcome before the decorated method returns or rejects, but not when the investigation fails
      * before the AI picks an outcome. If it throws, the decorated method rejects with its original error.

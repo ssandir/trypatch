@@ -24,5 +24,8 @@ export declare const Sentry: {
 export declare const metrics: {
     increment: (name: string) => void
 }
+export declare const redisQuota: {
+    tryTake: (key: string) => Promise<boolean>
+}
 export declare const shutdownController: AbortController
 export declare function getProxyToken (): Promise<string>

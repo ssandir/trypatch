@@ -123,6 +123,7 @@ export async function runAiInvestigation<S extends Schema, C> (
         mcpServers,
         resultTools,
         customErrors,
+        limiter,
         onAiInvestigationEnd,
     } = options
     const sanitizedArgs = investigationBehavior.sanitizeArgs
@@ -131,7 +132,7 @@ export async function runAiInvestigation<S extends Schema, C> (
     const schemaOptions = outcomeSchemaOptions(options)
     const builtPrompts = buildInvestigationPrompt(ctx, sanitizedArgs, investigationBehavior)
     const { prompts, vault } = redactInvestigationPrompts(builtPrompts, redactConfig)
-    const response = await callInvestigationProvider(investigationProvider, buildOutcomeSchema(schemaOptions), prompts, {
+    const callProvider = async (): Promise<unknown> => await callInvestigationProvider(investigationProvider, buildOutcomeSchema(schemaOptions), prompts, {
         investigationTools: withSafeToolbox({ error: ctx.error, args: sanitizedArgs }, investigationTools, investigationBehavior.allowSafeToolbox),
         toolContext,
         vault,
@@ -139,6 +140,7 @@ export async function runAiInvestigation<S extends Schema, C> (
         logger,
         signal,
     })
+    const response = limiter ? await limiter.run(callProvider) : await callProvider()
 
     const outcome = restoreInvestigationResponse(parseProviderOutcome(response, buildOutcomeEnvelopeSchema(schemaOptions)), vault)
     const resolved = await resolveOutcome(outcome, resultSchema, customErrors, resultTools, toolContext, signal)

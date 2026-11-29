@@ -5,6 +5,7 @@
  * @document ../docs/mcp-servers.md
  * @document ../docs/redaction.md
  * @document ../docs/cancellation.md
+ * @document ../docs/limiter.md
  * @document ../docs/monitoring.md
  * @document ../docs/schemas.md
  * @document ../docs/providers.md
@@ -17,8 +18,11 @@ export {
     TrypatchUncertainResultError,
     TrypatchNoApplicableOutcomeError,
     TrypatchTimeoutError,
+    TrypatchLimitedError,
 } from './errors'
 export { defineTool } from './investigation/aiInvestigation/tools'
+export { InvestigationLimiter } from './investigation/aiInvestigation/limiter'
+export type { InvestigationLimiterLike, InvestigationLimiterOptions } from './investigation/aiInvestigation/limiter'
 export type {
     Tool,
     ToolDefinition,
