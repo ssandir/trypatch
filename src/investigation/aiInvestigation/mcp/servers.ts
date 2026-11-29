@@ -1,6 +1,5 @@
 import { TrypatchConfigError } from '../../../errors'
-import type { Logger } from '../../../logger'
-import type { McpServerConfig, ResolvedMcpServerConfig } from './types'
+import type { McpServerConfig } from './types'
 
 const SERVER_NAME_PATTERN = /^[a-zA-Z0-9_-]+$/
 
@@ -34,41 +33,4 @@ function validateServerUrl (name: string, url: string): void {
     if (parsed.username || parsed.password) {
         throw new TrypatchConfigError(`MCP server "${name}": pass credentials through headers, not the url`)
     }
-}
-
-/**
- * Header functions run once per investigation. A failing one makes that server unavailable
- * rather than failing the investigation, same as a server that refuses to connect.
- */
-export async function resolveMcpServers (
-    servers: McpServerConfig[],
-    logger: Logger,
-): Promise<ResolvedMcpServerConfig[]> {
-    const settled = await Promise.allSettled(servers.map(async (server): Promise<ResolvedMcpServerConfig> => {
-        if (server.type === 'stdio') {
-            return server
-        }
-
-        const { headers, ...rest } = server
-        return {
-            ...rest,
-            ...headers ? { headers: typeof headers === 'function' ? await headers() : headers } : {},
-        }
-    }))
-
-    const resolved: ResolvedMcpServerConfig[] = []
-
-    settled.forEach((result, index) => {
-        if (result.status === 'fulfilled') {
-            resolved.push(result.value)
-        } else {
-            warnUnavailableMcpServer(servers[index]!.name, result.reason, logger)
-        }
-    })
-
-    return resolved
-}
-
-export function warnUnavailableMcpServer (name: string, error: unknown, logger: Logger): void {
-    logger.warn(`[ssandir/trypatch] MCP server "${name}" is unavailable and was skipped`, error)
 }
