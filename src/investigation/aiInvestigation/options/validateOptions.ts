@@ -6,7 +6,7 @@ import { buildOutcomeSchema, outcomeSchemaOptions } from '../outcomeSchema'
 
 /** Throws on options that would fail every investigation, so they surface when the decorator is applied rather than after a failure. */
 export function validateAiInvestigationOptions<S extends Schema, C> (options: AiInvestigationOptions<S, C>): void {
-    validateMcpServers(options.mcpServers, options.investigationProvider.provider)
+    validateMcpServers(options.mcpServers)
     // Throws when no outcome is possible or a Zod schema can't be converted; the envelope converts nothing, so it can't fail differently.
     buildOutcomeSchema(outcomeSchemaOptions(options))
     // Result tools' parameters are checked by defineTool.

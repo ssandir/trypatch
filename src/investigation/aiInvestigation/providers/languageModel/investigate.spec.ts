@@ -264,6 +264,19 @@ describe('investigateWithLanguageModel', () => {
             expect(headers).toHaveBeenCalledTimes(2)
         })
 
+        it('should skip a server whose header function throws, without connecting it', async () => {
+            const model = useModel(finalOutcome('no logs'))
+
+            await investigateWithLanguageModel(config, outcomeSchema, prompts, {
+                mcpServers: [{ ...grafana, headers: () => Promise.reject(new Error('vault sealed')) }],
+                logger,
+            })
+
+            expect(createMCPClient).not.toHaveBeenCalled()
+            expect(warn).toHaveBeenCalledWith('[ssandir/trypatch] MCP server "grafana" is unavailable and was skipped', expect.any(Error))
+            expect(model.doGenerateCalls[0]?.tools).toBeUndefined()
+        })
+
         it('should skip an unreachable server with a warning, keeping other servers', async () => {
             const loki = mockClient({ loki_query: mcpTools()['query_logs']! })
             jest.mocked(createMCPClient)

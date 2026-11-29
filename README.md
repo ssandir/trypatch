@@ -9,7 +9,7 @@
 - 🔐 **Redaction**: secrets are replaced with placeholders before anything leaves your process. [Redaction](docs/redaction.md)
 - 🔧 **Tools**: investigation tools to look around, result tools to recover (retries, fallbacks, cache reads). [Tools](docs/tools.md), [MCP servers](docs/mcp-servers.md)
 - 🧾 **No silent fallbacks**: without a correct value, callers get the original error. [How recovery works](docs/recovery.md#when-no-value-is-produced)
-- 🤖 **Providers**: OpenAI, Claude, any OpenAI-compatible endpoint, or Cursor Cloud Agents. [Providers](docs/providers.md)
+- 🤖 **Providers**: OpenAI, Claude, or any OpenAI-compatible endpoint. [Providers](docs/providers.md)
 
 ## Install
 

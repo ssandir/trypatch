@@ -8,7 +8,7 @@ export type McpHeaders = Record<string, string> | (() => Record<string, string> 
  * An MCP server reached over HTTP (Streamable HTTP or SSE).
  * @group MCP
  */
-export type McpRemoteServerConfig<THeaders = McpHeaders> = {
+export type McpRemoteServerConfig = {
     /** Unique per investigation; letters, digits, `_` and `-`. Tools are exposed to the AI as `<name>__<tool>`. */
     name: string
     /** `'http'` for Streamable HTTP, `'sse'` for the older SSE transport. */
@@ -16,10 +16,10 @@ export type McpRemoteServerConfig<THeaders = McpHeaders> = {
     /** Must not contain credentials; pass them in `headers`. */
     url: string
     /** Sent with every request, e.g. `Authorization`; a function is called once per investigation. */
-    headers?: THeaders
-    /** Tools the AI may call. Omitted means every tool the server exposes. Not supported by `cursor`. */
+    headers?: McpHeaders
+    /** Tools the AI may call. Omitted means every tool the server exposes. */
     allowedTools?: string[]
-    /** Custom `fetch` implementation for requests to this server. Ignored by `cursor`. */
+    /** Custom `fetch` implementation for requests to this server. */
     fetch?: typeof fetch
 }
 
@@ -35,11 +35,11 @@ export type McpStdioServerConfig = {
     command: string
     /** Arguments for `command`, e.g. `['some-db-mcp']`. */
     args?: string[]
-    /** Environment for the process, the place for its secrets; with `cursor`, sent to Cursor. */
+    /** Environment for the process, the place for its secrets. */
     env?: Record<string, string>
-    /** Ignored by `cursor`, which runs the command inside its cloud VM. */
+    /** Working directory for the process. */
     cwd?: string
-    /** Tools the AI may call. Omitted means every tool the server exposes. Not supported by `cursor`. */
+    /** Tools the AI may call. Omitted means every tool the server exposes. */
     allowedTools?: string[]
 }
 
@@ -47,7 +47,4 @@ export type McpStdioServerConfig = {
  * An MCP server whose tools the AI may call while investigating.
  * @group MCP
  */
-export type McpServerConfig<THeaders = McpHeaders> = McpRemoteServerConfig<THeaders> | McpStdioServerConfig
-
-/** A server whose `headers` function, if it had one, has been called for this investigation. */
-export type ResolvedMcpServerConfig = McpServerConfig<Record<string, string>>
+export type McpServerConfig = McpRemoteServerConfig | McpStdioServerConfig

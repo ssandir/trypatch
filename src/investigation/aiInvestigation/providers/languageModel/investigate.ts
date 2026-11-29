@@ -7,7 +7,7 @@ import { MAX_TOOL_NAME_LENGTH } from './constants'
 import { createLanguageModel } from './createLanguageModel'
 import { connectMcpTools } from './mcp'
 import { guardMcpTools, toolsToAiSdkTools } from './toolAdapter'
-import type { LanguageModelInvestigationConfig } from '../types'
+import type { InvestigationProviderConfig } from '../types'
 import type { LanguageModelInvestigationOptions } from './types'
 
 function mergeTools (investigationTools: ToolSet | undefined, mcpTools: ToolSet): ToolSet | undefined {
@@ -26,12 +26,12 @@ function mergeTools (investigationTools: ToolSet | undefined, mcpTools: ToolSet)
 }
 
 // Without `supportsStructuredOutputs`, the OpenAI-compatible provider drops the schema and only asks for JSON.
-function enforcesOutputSchema (config: LanguageModelInvestigationConfig): boolean {
+function enforcesOutputSchema (config: InvestigationProviderConfig): boolean {
     return config.provider !== 'openai-compatible' || config.supportsStructuredOutputs === true
 }
 
 export async function investigateWithLanguageModel<C> (
-    config: LanguageModelInvestigationConfig,
+    config: InvestigationProviderConfig,
     outcomeSchema: JSONSchema,
     prompts: { systemPrompt: string, userPrompt: string },
     options: LanguageModelInvestigationOptions<C>,

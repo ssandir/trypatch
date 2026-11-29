@@ -2,11 +2,10 @@ import { createMCPClient, type MCPClient, type MCPClientConfig } from '@ai-sdk/m
 import { Experimental_StdioMCPTransport } from '@ai-sdk/mcp/mcp-stdio'
 import type { ToolSet } from 'ai'
 import type { Logger } from '../../../../logger'
-import { resolveMcpServers, warnUnavailableMcpServer } from '../../mcp/servers'
-import type { McpServerConfig, ResolvedMcpServerConfig } from '../../mcp/types'
+import type { McpServerConfig } from '../../mcp/types'
 import type { McpConnection } from './types'
 
-function buildTransport (server: ResolvedMcpServerConfig): MCPClientConfig['transport'] {
+async function buildTransport (server: McpServerConfig): Promise<MCPClientConfig['transport']> {
     if (server.type === 'stdio') {
         return new Experimental_StdioMCPTransport({
             command: server.command,
@@ -16,22 +15,25 @@ function buildTransport (server: ResolvedMcpServerConfig): MCPClientConfig['tran
         })
     }
 
+    // Called per connect so short-lived tokens are fresh; a throw makes this server unavailable like a refused connection.
+    const headers = typeof server.headers === 'function' ? await server.headers() : server.headers
+
     return {
         type: server.type,
         url: server.url,
         redirect: 'error',
-        ...server.headers ? { headers: server.headers } : {},
+        ...headers ? { headers } : {},
         ...server.fetch ? { fetch: server.fetch } : {},
     }
 }
 
 async function connectMcpServer (
-    server: ResolvedMcpServerConfig,
+    server: McpServerConfig,
     abortSignal: AbortSignal | undefined,
     logger: Logger,
 ): Promise<{ client: MCPClient, tools: ToolSet }> {
     const client = await createMCPClient({
-        transport: buildTransport(server),
+        transport: await buildTransport(server),
         clientName: '@ssandir/trypatch',
         ...abortSignal ? { initializationOptions: { signal: abortSignal } } : {},
     })
@@ -77,19 +79,18 @@ export async function connectMcpTools (
     abortSignal: AbortSignal | undefined,
     logger: Logger,
 ): Promise<McpConnection> {
-    const resolved = await resolveMcpServers(servers, logger)
-    const settled = await Promise.allSettled(resolved.map(server => connectMcpServer(server, abortSignal, logger)))
+    const settled = await Promise.allSettled(servers.map(server => connectMcpServer(server, abortSignal, logger)))
 
     const clients: ConnectedMcpClient[] = []
     const tools: ToolSet = {}
 
     settled.forEach((result, index) => {
-        const server = resolved[index]!
+        const server = servers[index]!
         if (result.status === 'fulfilled') {
             clients.push({ name: server.name, client: result.value.client })
             Object.assign(tools, exposeServerTools(server, result.value.tools, logger))
         } else {
-            warnUnavailableMcpServer(server.name, result.reason, logger)
+            logger.warn(`[ssandir/trypatch] MCP server "${server.name}" is unavailable and was skipped`, result.reason)
         }
     })
 
