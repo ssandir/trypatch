@@ -1,4 +1,3 @@
-import type { JSONSchema } from 'json-schema-to-ts'
 import {
     TrypatchCannotDetermineError,
     TrypatchNoApplicableOutcomeError,
@@ -19,10 +18,7 @@ import { parseParameter, parseWithSchema } from '../../schema/utils'
 import { withSafeToolbox } from './tools/builtin'
 import { callTool } from './tools/tool'
 import { redactInvestigationPrompts, restoreInvestigationResponse } from './redact/flareRedact'
-import { investigateWithCursor } from './providers/cursor/investigate'
 import { investigateWithLanguageModel } from './providers/languageModel/investigate'
-import type { LanguageModelInvestigationOptions } from './providers/languageModel/types'
-import type { InvestigationProviderConfig } from './providers/types'
 import type { InvestigationOutcome } from './outcomeSchema'
 import {
     buildOutcomeEnvelopeSchema,
@@ -94,19 +90,6 @@ async function resolveOutcome<S extends Schema, C> (
     }
 }
 
-async function callInvestigationProvider<C> (
-    investigationProvider: InvestigationProviderConfig,
-    outcomeSchema: JSONSchema,
-    prompts: { systemPrompt: string, userPrompt: string },
-    options: LanguageModelInvestigationOptions<C>,
-): Promise<unknown> {
-    if (investigationProvider.provider === 'cursor') {
-        return await investigateWithCursor(investigationProvider, outcomeSchema, prompts, options)
-    }
-
-    return await investigateWithLanguageModel(investigationProvider, outcomeSchema, prompts, options)
-}
-
 export async function runAiInvestigation<S extends Schema, C> (
     ctx: InvestigationContext,
     options: AiInvestigationOptions<S, C>,
@@ -132,7 +115,7 @@ export async function runAiInvestigation<S extends Schema, C> (
     const schemaOptions = outcomeSchemaOptions(options)
     const builtPrompts = buildInvestigationPrompt(ctx, sanitizedArgs, investigationBehavior)
     const { prompts, vault } = redactInvestigationPrompts(builtPrompts, redactConfig)
-    const callProvider = async (): Promise<unknown> => await callInvestigationProvider(investigationProvider, buildOutcomeSchema(schemaOptions), prompts, {
+    const callProvider = async (): Promise<unknown> => await investigateWithLanguageModel(investigationProvider, buildOutcomeSchema(schemaOptions), prompts, {
         investigationTools: withSafeToolbox({ error: ctx.error, args: sanitizedArgs }, investigationTools, investigationBehavior.allowSafeToolbox),
         toolContext,
         vault,

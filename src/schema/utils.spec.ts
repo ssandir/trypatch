@@ -1,7 +1,7 @@
 import type { JSONSchema } from 'json-schema-to-ts'
 import { z } from 'zod/v4'
 import { TrypatchFatalError } from '../errors'
-import { assertValidJsonSchema, createJsonSchemaValidator, extractJsonFromText, parseWithSchema, toJsonSchemaObject } from './utils'
+import { assertValidJsonSchema, createJsonSchemaValidator, parseWithSchema, toJsonSchemaObject } from './utils'
 
 describe('schemaUtils', () => {
     const schema = z.object({
@@ -68,12 +68,6 @@ describe('schemaUtils', () => {
     it('should parse a JSON-encoded string when no schema is given', () => {
         expect(parseWithSchema(undefined, '{"inStock":true}')).toEqual({
             inStock: true,
-        })
-    })
-
-    it('should extract json from fenced text', () => {
-        expect(extractJsonFromText('```json\n{"inStock":false}\n```')).toEqual({
-            inStock: false,
         })
     })
 })

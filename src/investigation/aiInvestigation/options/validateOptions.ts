@@ -7,7 +7,7 @@ import { buildOutcomeSchema, outcomeSchemaOptions } from '../outcomeSchema'
 
 /** Throws on options that would fail every investigation, so they surface when the decorator is applied rather than after a failure. */
 export function validateAiInvestigationOptions<S extends Schema, C> (options: AiInvestigationOptions<S, C>): void {
-    validateMcpServers(options.mcpServers, options.investigationProvider.provider)
+    validateMcpServers(options.mcpServers)
     // The type already requires `run`; this catches JavaScript callers.
     if (options.limiter !== undefined && typeof options.limiter.run !== 'function') {
         throw new TrypatchConfigError('aiInvestigation.limiter must have a run function')

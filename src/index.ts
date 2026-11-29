@@ -53,10 +53,7 @@ export type {
 export type { VaultOptions } from 'flare-redact'
 export type {
     ClaudeInvestigationConfig,
-    CursorInvestigationConfig,
-    CursorRepositoryConfig,
     InvestigationProviderConfig,
-    LanguageModelInvestigationConfig,
     OpenAiCompatibleInvestigationConfig,
     OpenAiInvestigationConfig,
 } from './investigation/aiInvestigation/providers/types'
