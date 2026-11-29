@@ -169,7 +169,7 @@ export type AiInvestigationOptions<
     /** Context passed to {@link investigationTools} and {@link resultTools} execute handlers. */
     toolContext?: ToolContext
     /**
-     * Tools the AI may call while investigating. Strongly recommended to be read-only — no mutations or side effects; ignored by `cursor`.
+     * Tools the AI may call while investigating. Strongly recommended to be read-only — no mutations or side effects.
      */
     investigationTools?: InvestigationTool<ToolContext>[]
     /**

@@ -25,14 +25,6 @@ export const openaiCompatible = {
     // #endregion openai-compatible
 } satisfies InvestigationProviderConfig
 
-export const cursor = {
-    // #region cursor
-    provider: 'cursor',
-    apiKey: process.env.CURSOR_API_KEY!,
-    repository: { url: 'https://github.com/acme/payments' },
-    // #endregion cursor
-} satisfies InvestigationProviderConfig
-
 export const proxied = {
     // #region custom-fetch
     provider: 'openai',

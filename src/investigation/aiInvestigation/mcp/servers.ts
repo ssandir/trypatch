@@ -1,14 +1,10 @@
 import { TrypatchConfigError } from '../../../errors'
 import type { Logger } from '../../../logger'
-import type { InvestigationProviderConfig } from '../providers/types'
 import type { McpServerConfig, ResolvedMcpServerConfig } from './types'
 
 const SERVER_NAME_PATTERN = /^[a-zA-Z0-9_-]+$/
 
-export function validateMcpServers (
-    servers: McpServerConfig[] | undefined,
-    provider: InvestigationProviderConfig['provider'],
-): void {
+export function validateMcpServers (servers: McpServerConfig[] | undefined): void {
     const seen = new Set<string>()
 
     for (const server of servers ?? []) {
@@ -23,11 +19,6 @@ export function validateMcpServers (
 
         if (server.type !== 'stdio') {
             validateServerUrl(server.name, server.url)
-        }
-
-        // Dropping an allowlist the user asked for would silently widen what the AI can call.
-        if (provider === 'cursor' && server.allowedTools !== undefined) {
-            throw new TrypatchConfigError(`MCP server "${server.name}": allowedTools is not supported by the cursor provider`)
         }
     }
 }

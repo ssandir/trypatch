@@ -23,5 +23,4 @@ Redaction only covers what goes to the provider:
 
 - Callbacks get raw values: `ctx.error` and `ctx.args` as they were, and the AI's `explanation` with placeholders restored. Scrub them before they reach a third party.
 - Tool and MCP tool descriptions are sent as written.
-- With `cursor`, MCP traffic runs inside Cursor, out of redaction's reach. See [MCP servers](./mcp-servers.md).
 - To keep values out of the prompt entirely, use {@linkcode InvestigationBehavior.sanitizeArgs | sanitizeArgs}.

@@ -17,9 +17,9 @@ export type McpRemoteServerConfig<THeaders = McpHeaders> = {
     url: string
     /** Sent with every request, e.g. `Authorization`; a function is called once per investigation. */
     headers?: THeaders
-    /** Tools the AI may call. Omitted means every tool the server exposes. Not supported by `cursor`. */
+    /** Tools the AI may call. Omitted means every tool the server exposes. */
     allowedTools?: string[]
-    /** Custom `fetch` implementation for requests to this server. Ignored by `cursor`. */
+    /** Custom `fetch` implementation for requests to this server. */
     fetch?: typeof fetch
 }
 
@@ -35,11 +35,11 @@ export type McpStdioServerConfig = {
     command: string
     /** Arguments for `command`, e.g. `['some-db-mcp']`. */
     args?: string[]
-    /** Environment for the process, the place for its secrets; with `cursor`, sent to Cursor. */
+    /** Environment for the process, the place for its secrets. */
     env?: Record<string, string>
-    /** Ignored by `cursor`, which runs the command inside its cloud VM. */
+    /** Working directory for the process. */
     cwd?: string
-    /** Tools the AI may call. Omitted means every tool the server exposes. Not supported by `cursor`. */
+    /** Tools the AI may call. Omitted means every tool the server exposes. */
     allowedTools?: string[]
 }
 

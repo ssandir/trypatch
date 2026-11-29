@@ -19,19 +19,10 @@ title: MCP servers
 
 ## Why trypatch connects itself
 
-OpenAI and Anthropic can connect to MCP servers from their own cloud. For `openai`, `claude` and `openai-compatible`, trypatch connects locally instead:
+OpenAI and Anthropic can connect to MCP servers from their own cloud. trypatch connects locally instead:
 
 - **Internal servers work.** Hosted MCP only reaches the public internet, and the servers most useful for investigating errors (internal Grafana, databases, internal APIs) usually aren't on it.
 - **stdio works.** Hosted MCP only supports remote servers.
 - **Redaction applies.** Hosted tool calls go straight between the provider and the server, out of `redactConfig`'s reach, and your MCP credentials would go to the provider.
 - **Limits apply.** Hosted tool calls happen inside one API call, out of reach of `maxToolIterations` and the deadline.
 - **One behavior everywhere.** `openai-compatible` has no hosted MCP, and Anthropic's connector only takes a single bearer token.
-
-## Cursor
-
-Cursor's Cloud Agents API runs MCP itself, so trypatch passes the servers through:
-
-- Stdio servers run inside Cursor's cloud VM, so `cwd` and `fetch` are ignored.
-- `headers` and `env` are sent to Cursor, which stores them encrypted and deletes them with the agent.
-- `redactConfig` doesn't cover MCP traffic, and a server Cursor can't reach is handled by Cursor, not reported by trypatch.
-- `allowedTools` isn't supported; setting it throws {@link TrypatchConfigError}.

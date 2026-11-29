@@ -19,5 +19,4 @@ For a signal not tied to a call, such as app shutdown:
 - **Tools** get `{ signal }` as `execute`'s third argument; it also fires on the tool's own `timeoutMs`. Result tools get the same combined signal.
 - **MCP** connections and tool calls are cancelled too.
 - **Custom investigations** get it as `investigate(ctx, { signal })`.
-- **Cursor** stops polling and asks Cursor to cancel the remote run. That request is best effort: if it fails, trypatch logs a warning and the run may keep going.
 - Work that ignores the signal is abandoned, not stopped.

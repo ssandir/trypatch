@@ -25,7 +25,6 @@
         "ClaudeInvestigationConfig.provider",
         "OpenAiInvestigationConfig.provider",
         "OpenAiCompatibleInvestigationConfig.provider",
-        "CursorInvestigationConfig.provider",
         "McpStdioServerConfig.type",
         "ToolParameters.__type.type",
         "ResolvedOutcome.__type.type",
