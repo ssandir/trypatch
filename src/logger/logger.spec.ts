@@ -19,7 +19,7 @@ describe('Logger', () => {
 
         logger.info('message', { detail: true }, 42)
 
-        expect(loggerLike.info).toHaveBeenCalledWith('message', { detail: true }, 42)
+        expect(loggerLike.info).toHaveBeenCalledWith('[ssandir/trypatch] message', { detail: true }, 42)
     })
 
     it('should log only the first argument in low verbosity mode', () => {
@@ -31,8 +31,19 @@ describe('Logger', () => {
 
         logger.error('message', { detail: true }, 42)
 
-        expect(loggerLike.error).toHaveBeenCalledWith('message')
+        expect(loggerLike.error).toHaveBeenCalledWith('[ssandir/trypatch] message')
         expect(loggerLike.error).toHaveBeenCalledTimes(1)
+    })
+
+    it('should put the prefix before a non-string first argument instead of into it', () => {
+        const loggerLike = createMockLogger()
+        const error = new Error('boom')
+
+        new Logger({ logger: loggerLike }).warn(error, 'detail')
+        new Logger({ logger: loggerLike, verbosity: 'low' }).warn(error, 'detail')
+
+        expect(loggerLike.warn).toHaveBeenNthCalledWith(1, '[ssandir/trypatch]', error, 'detail')
+        expect(loggerLike.warn).toHaveBeenNthCalledWith(2, '[ssandir/trypatch]', error)
     })
 
     it('should stay silent when no logger is provided', () => {
@@ -57,10 +68,10 @@ describe('Logger', () => {
         logger.error('error')
         logger.debug('debug')
 
-        expect(loggerLike.log).toHaveBeenCalledWith('log')
-        expect(loggerLike.info).toHaveBeenCalledWith('info')
-        expect(loggerLike.warn).toHaveBeenCalledWith('warn')
-        expect(loggerLike.error).toHaveBeenCalledWith('error')
-        expect(loggerLike.debug).toHaveBeenCalledWith('debug')
+        expect(loggerLike.log).toHaveBeenCalledWith('[ssandir/trypatch] log')
+        expect(loggerLike.info).toHaveBeenCalledWith('[ssandir/trypatch] info')
+        expect(loggerLike.warn).toHaveBeenCalledWith('[ssandir/trypatch] warn')
+        expect(loggerLike.error).toHaveBeenCalledWith('[ssandir/trypatch] error')
+        expect(loggerLike.debug).toHaveBeenCalledWith('[ssandir/trypatch] debug')
     })
 })

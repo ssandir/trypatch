@@ -190,10 +190,10 @@ async function cancelCursorRun (
 
         // 409 means the run already reached a terminal state, so there's nothing left to stop.
         if (!response.ok && response.status !== 409) {
-            logger.warn(`[ssandir/trypatch] Cursor run ${runId} could not be cancelled and may keep running remotely, status ${response.status}`)
+            logger.warn(`Cursor run ${runId} could not be cancelled and may keep running remotely, status ${response.status}`)
         }
     } catch (cancelError) {
-        logger.warn(`[ssandir/trypatch] Cursor run ${runId} could not be cancelled and may keep running remotely`, cancelError)
+        logger.warn(`Cursor run ${runId} could not be cancelled and may keep running remotely`, cancelError)
     }
 }
 

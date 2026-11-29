@@ -147,7 +147,7 @@ export async function runAiInvestigation<S extends Schema, C> (
     
     signal?.throwIfAborted()
 
-    logger?.info(`[ssandir/trypatch] Investigation of ${qualifiedMethodName(ctx)} ended with outcome ${resolved.type}`, resolved.explanation)
+    logger?.info(`Investigation of ${qualifiedMethodName(ctx)} ended with outcome ${resolved.type}`, resolved.explanation)
 
     await onAiInvestigationEnd?.(ctx, resolved)
 

@@ -54,7 +54,7 @@ export async function runInvestigation<
 
         // An expected skip under load, so it's a warning rather than an investigation failure.
         if (investigationError instanceof TrypatchLimitedError) {
-            logger.warn(`[ssandir/trypatch] Investigation skipped, rethrowing the original error: ${investigationError.message}`, investigationError)
+            logger.warn(`Investigation skipped, rethrowing the original error: ${investigationError.message}`, investigationError)
             throw error
         }
 
@@ -66,7 +66,7 @@ export async function runInvestigation<
             throw investigationError
         }
 
-        logger.error('[ssandir/trypatch] Investigation failed, rethrowing the original error', investigationError)
+        logger.error('Investigation failed, rethrowing the original error', investigationError)
         throw error
     }
 }

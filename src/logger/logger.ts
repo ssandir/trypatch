@@ -25,6 +25,7 @@ export type LoggingOptions = {
 }
 
 const DEFAULT_VERBOSITY: LoggingVerbosity = 'high'
+const MESSAGE_PREFIX = '[ssandir/trypatch]'
 
 export class Logger {
     private readonly logger: LoggerLike | undefined
@@ -66,11 +67,14 @@ export class Logger {
             return
         }
 
+        const [first, ...rest] = args
+        // A non-string first argument stays intact as its own argument after the prefix.
+        const head = typeof first === 'string' ? [`${MESSAGE_PREFIX} ${first}`] : [MESSAGE_PREFIX, first]
         if (this.verbosity === 'low') {
-            fn.call(this.logger, args[0])
+            fn.apply(this.logger, head)
             return
         }
 
-        fn.apply(this.logger, args)
+        fn.apply(this.logger, [...head, ...rest])
     }
 }

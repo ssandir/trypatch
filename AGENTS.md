@@ -48,7 +48,7 @@ Describe behavior consumers can observe (what callers get, what's logged, what c
 
 ## Logging
 
-`Logger` with `verbosity: 'low'` only writes the first argument, so every `logger.*` call's first argument must be a complete message on its own: prefix it with `[ssandir/trypatch]`, put identifying details (server name, tool names) inline, and never end it with `:`. Error objects and extra detail go in later arguments.
+`Logger` with `verbosity: 'low'` only writes the first argument, so every `logger.*` call's first argument must be a complete message on its own (`Logger` prefixes it with `[ssandir/trypatch]`): put identifying details (server name, tool names) inline, and never end it with `:`. Error objects and extra detail go in later arguments.
 
 ## Decorator dialects
 
