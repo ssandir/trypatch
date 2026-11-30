@@ -1,6 +1,7 @@
 import { TrypatchFatalError } from './errors'
 import { validateAiInvestigationOptions } from './investigation/aiInvestigation/options/validateOptions'
 import { runInvestigation } from './investigation/runInvestigation'
+import { InvestigationMemory } from './investigation/aiInvestigation/memory'
 import { Logger } from './logger'
 import type { Schema } from './schema/types'
 import type {
@@ -104,6 +105,9 @@ function wrapMethod<S extends Schema, C> (
     logger: Logger,
     methodDescriptor: MethodDescriptor,
 ): AnyMethod {
+    const memoryOptions = options.aiInvestigation?.memory
+    const memory = memoryOptions ? new InvestigationMemory(memoryOptions, logger) : undefined
+
     // An async function rather than a promise chain, so the method body runs at call time like an undecorated method.
     return async function trypatchedMethod (this: unknown, ...args: unknown[]): Promise<unknown> {
         const startedAt = new Date()
@@ -121,6 +125,7 @@ function wrapMethod<S extends Schema, C> (
                 this,
                 args,
                 { startedAt, durationMs: Math.round(performance.now() - start) },
+                memory,
             )
         }
     }

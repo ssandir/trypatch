@@ -25,14 +25,14 @@ describe('memorySchema', () => {
     describe('parseConfirmationVerdict', () => {
         it.each([
             [{ type: 'confirm', explanation: 'Same rate limit' }],
-            [{ type: 'adjustBuilder', explanation: 'Price depends on region', builder: '{"type": "result", "result": {"price": 1.0}}' }],
-            [{ type: 'exclude', explanation: 'A 429 from the inventory API, not pricing', exclusion: 'error.message.contains("inventory")' }],
+            [{ type: 'adjust', explanation: 'Price depends on region', matcher: null, builder: '{"type": "result", "result": {"price": 1.0}}' }],
+            [{ type: 'adjust', explanation: 'A 429 from the inventory API, not pricing', matcher: 'error.status == 429 && !error.message.contains("inventory")', builder: null }],
         ])('should return the verdict %o', (verdict) => {
             expect(parseConfirmationVerdict({ verdict })).toStrictEqual(verdict)
         })
 
-        it('should reject a verdict missing its expression', () => {
-            expect(() => parseConfirmationVerdict({ verdict: { type: 'exclude', explanation: 'Different failure' } })).toThrow(/confirmation verdict/)
+        it('should reject an adjustment missing one of its expressions', () => {
+            expect(() => parseConfirmationVerdict({ verdict: { type: 'adjust', explanation: 'Different failure', matcher: 'true' } })).toThrow(/confirmation verdict/)
         })
     })
 })

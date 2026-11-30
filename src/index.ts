@@ -23,6 +23,7 @@ export {
 export { defineTool } from './investigation/aiInvestigation/tools'
 export { InvestigationLimiter } from './investigation/aiInvestigation/limiter'
 export type { InvestigationLimiterLike, InvestigationLimiterOptions } from './investigation/aiInvestigation/limiter'
+export type { InvestigationMemoryOptions } from './investigation/aiInvestigation/memory'
 export type {
     Tool,
     ToolDefinition,
@@ -39,6 +40,7 @@ export type {
     InvestigationContext,
     InvestigationTool,
     LegacyMethodDecorator,
+    OutcomeSource,
     ResolvedOutcome,
     ResultTool,
     Stage3MethodDecorator,

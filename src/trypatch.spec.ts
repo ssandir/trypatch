@@ -87,6 +87,7 @@ describe('trypatch', () => {
                 type: 'result',
                 result: { inStock: false },
                 explanation: 'test explanation',
+                source: 'investigation',
             })
         })
 
@@ -116,6 +117,7 @@ describe('trypatch', () => {
                 type: 'result',
                 result: { inStock: true },
                 explanation: 'test explanation',
+                source: 'investigation',
             })
         })
 
@@ -146,6 +148,7 @@ describe('trypatch', () => {
                 type: 'result',
                 result: { inStock: true },
                 explanation: 'test explanation',
+                source: 'investigation',
             })
         })
     })
@@ -215,6 +218,12 @@ describe('trypatch', () => {
                     investigationProvider,
                 },
             })).toThrow('resultSchema can\'t be converted to JSON Schema')
+        })
+
+        it.each([0, 1.5])('should throw when created with memory.confirmationsRequired %s', (confirmationsRequired) => {
+            expect(() => trypatch({
+                aiInvestigation: { investigationProvider, memory: { confirmationsRequired } },
+            })).toThrow('aiInvestigation.memory.confirmationsRequired must be a positive integer')
         })
 
         it('should throw when created with a JSON Schema that doesn\'t compile', () => {
@@ -552,6 +561,7 @@ describe('trypatch', () => {
                 type: 'result',
                 result: { inStock: false },
                 explanation: 'test explanation',
+                source: 'investigation',
             })
 
             expect(model.doGenerateCalls[0]?.tools?.map(tool => tool.name)).toEqual([

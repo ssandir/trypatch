@@ -1,7 +1,7 @@
 import type { CelCallVariables } from '../cel'
 import { formatForLLM } from '../prompt/formatForLLM'
 import { TEST_CEL_EXPRESSION_TOOL_NAME } from '../tools/builtin'
-import type { ConfirmationPromptInput } from './types'
+import type { MemoryEntry } from './entries'
 
 const CEL_GUIDE = [
     'Memory expressions are CEL (cel.dev) over these variables:',
@@ -17,8 +17,8 @@ const CEL_GUIDE = [
     '- A builder writes the outcome as a map with quoted keys, e.g. `{"type": "result", "result": {"price": args[0].qty * 2.0}}`.',
 ].join('\n')
 
-function formatCall (callVariables: CelCallVariables): string {
-    return formatForLLM({ error: callVariables.error, args: callVariables.args })
+function formatCall (celVariables: CelCallVariables): string {
+    return formatForLLM({ error: celVariables.error, args: celVariables.args })
 }
 
 /** Appended to the investigation prompt when memory is on, asking for a matcher and builder next to the outcome. */
@@ -32,24 +32,23 @@ export function buildLearningInstructions (): string {
     ].join('\n\n')
 }
 
-/** Appended to the investigation prompt when a remembered matcher accepted this call but isn't trusted yet. */
-export function buildConfirmationPrompt (input: ConfirmationPromptInput): string {
+/** Appended to the investigation prompt when a remembered entry matched this call but isn't trusted yet. */
+export function buildConfirmationPrompt (entry: MemoryEntry, builtOutcome: unknown): string {
     return [
         'A remembered matcher accepted this call. Decide whether its builder\'s outcome is correct for it, instead of investigating from scratch.',
-        `Matcher: ${input.matcher}`,
-        ...input.exclusions.length > 0 ? [`Exclusions, each true for a call the memory must not match:\n${input.exclusions.join('\n')}`] : [],
-        `Builder: ${input.builder}`,
-        `Builder outcome for this call:\n${formatForLLM(input.builtOutcome)}`,
-        `First remembered call, for which the builder is correct:\n${formatCall(input.firstCall)}`,
-        ...input.excludedCalls.length > 0 ? [`Calls excluded so far:\n${input.excludedCalls.map(formatCall).join('\n')}`] : [],
-        'Answer `confirm` if the builder outcome is correct, `adjustBuilder` with a new builder if this call fails the same way but needs a different outcome, or `exclude` with an exclusion if it fails differently.',
+        `Matcher: ${entry.matcher.source}`,
+        `Builder: ${entry.builder.source}`,
+        `Builder outcome for this call:\n${formatForLLM(builtOutcome)}`,
+        `First remembered call, for which the builder is correct:\n${formatCall(entry.firstCall)}`,
+        ...entry.nonMatchingCalls.length > 0 ? [`Calls the matcher must not match, numbered:\n${entry.nonMatchingCalls.map((nonMatchingCall, index) => `${index + 1}. ${formatCall(nonMatchingCall)}`).join('\n')}`] : [],
+        'Answer `confirm` if the builder outcome is correct. Otherwise answer `adjust`: a new matcher that rejects this call if it fails differently, a new builder that produces its correct outcome if it fails the same way, or both; set the one you keep to `null`.',
         CEL_GUIDE,
     ].join('\n\n')
 }
 
-/** The turn after an `exclude` verdict: this call still needs its own outcome, and a memory for errors like it. */
+/** The turn after an adjustment that stopped matching this call: it still needs its own outcome, and a memory for errors like it. */
 export function buildRelearnPrompt (): string {
-    return 'The exclusion is saved. Now investigate this call as a new failure: return its outcome and a `memory` for calls failing the same way as this one, as described above.'
+    return `The adjustment is saved, and the memory no longer matches this call. Now investigate this call as a new failure and return its outcome.\n\n${buildLearningInstructions()}`
 }
 
 /** The one retry turn after a learned expression fails its check (it doesn't compile, or doesn't reproduce the outcome). */

@@ -30,13 +30,21 @@ export function defineTool<
     return { ...definition, name: toFunctionToolName(definition.name) }
 }
 
+/** Parses input against the tool's `parameters`; throws when it doesn't match. */
+export function parseToolInput<InputSchema extends ToolParameters, ToolContext, Result> (
+    tool: Tool<InputSchema, ToolContext, Result>,
+    input: unknown,
+): SchemaInfer<InputSchema> {
+    return parseParameter(tool.parameters, input, `parameters for tool ${tool.name}`) as SchemaInfer<InputSchema>
+}
+
 export async function callTool<InputSchema extends ToolParameters, ToolContext, Result> (
     tool: Tool<InputSchema, ToolContext, Result>,
     input: unknown,
     context: ToolContext | undefined,
     options: { signal: AbortSignal | undefined },
 ): Promise<Awaited<Result>> {
-    const parsed = parseParameter(tool.parameters, input, `parameters for tool ${tool.name}`) as SchemaInfer<InputSchema>
+    const parsed = parseToolInput(tool, input)
 
     return await withDeadline(async (signal): Promise<Awaited<Result>> => {
         return await tool.execute(parsed, context, { signal })

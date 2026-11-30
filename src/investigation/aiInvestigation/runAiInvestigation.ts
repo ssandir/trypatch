@@ -16,19 +16,71 @@ import { buildInvestigationPrompt } from './prompt/buildPrompt'
 import { qualifiedMethodName } from '../investigationContext'
 import type { Schema, SchemaInfer } from '../../schema/types'
 import { parseParameter, parseWithSchema } from '../../schema/utils'
-import { withSafeToolbox } from './tools/builtin'
-import { callTool } from './tools/tool'
+import { createInvestigationToolbox } from './tools/builtin'
+import { callTool, parseToolInput } from './tools/tool'
 import { createInvestigationVault } from './redact/flareRedact'
 import { LanguageModelConversation } from './providers/languageModel/conversation'
 import type { LanguageModelInvestigationOptions } from './providers/languageModel/types'
+import { buildCelCallVariables } from './cel'
+import type { InvestigationLimiterLike } from './limiter'
+import type { ConversationRunner, InvestigationMemory, SourcedOutcome } from './memory'
 import type { InvestigationProviderConfig } from './providers/types'
-import type { InvestigationOutcome } from './outcomeSchema'
+import type {
+    InvestigationCannotDetermineOutcome,
+    InvestigationNoApplicableOutcome,
+    InvestigationOutcome,
+    InvestigationUncertainOutcome,
+} from './outcomeSchema'
 import {
     buildOutcomeEnvelopeSchema,
     buildOutcomeSchema,
     outcomeSchemaOptions,
     parseProviderOutcome,
 } from './outcomeSchema'
+
+type ParsedOutcomePayload<S extends Schema, C>
+    = | { type: 'error', definition: CustomErrorDefinition, parameter: unknown }
+        | { type: 'resultTool', tool: ResultTool<S, C>, rawInput: unknown }
+        | { type: 'result', result: SchemaInfer<S> }
+        | InvestigationCannotDetermineOutcome
+        | InvestigationUncertainOutcome
+        | InvestigationNoApplicableOutcome
+
+/**
+ * Parses an outcome's payload with the method's own schemas, which the envelope leaves out, without running a result
+ * tool; throws when it doesn't fit. Memory uses it to reject a builder's payload before reusing it.
+ */
+function parseOutcomePayload<S extends Schema, C> (
+    outcome: InvestigationOutcome,
+    resultSchema: S | undefined,
+    customErrors: CustomErrorDefinition[] | undefined,
+    resultTools: ResultTool<S, C>[] | undefined,
+): ParsedOutcomePayload<S, C> {
+    switch (outcome.type) {
+        case 'error': {
+            const definition = customErrors?.find(candidate => candidate.errorConstructor.name === outcome.error)
+            if (!definition) {
+                throw new Error(`Investigation returned unregistered custom error: ${outcome.error}`)
+            }
+            return { type: 'error', definition, parameter: parseParameter(definition.errorParameterSchema, outcome.errorSchema, `${outcome.error} parameters`) }
+        }
+        case 'resultTool': {
+            const tool = resultTools?.find(resultTool => resultTool.name === outcome.toolName)
+            if (!tool) {
+                throw new Error(`Result tool ${outcome.toolName} is not registered`)
+            }
+            parseToolInput(tool, outcome.input)
+            // callTool parses the raw input again, so a transforming schema never runs on already-parsed input.
+            return { type: 'resultTool', tool, rawInput: outcome.input }
+        }
+        case 'result':
+            return { type: 'result', result: parseWithSchema(resultSchema, outcome.result, 'investigation result') as SchemaInfer<S> }
+        case 'cannotDetermine':
+        case 'uncertain':
+        case 'noApplicableOutcome':
+            return outcome
+    }
+}
 
 async function applyOutcome<S extends Schema, C> (
     outcome: InvestigationOutcome,
@@ -38,39 +90,26 @@ async function applyOutcome<S extends Schema, C> (
     toolContext: C | undefined,
     signal: AbortSignal | undefined,
 ): Promise<SchemaInfer<S>> {
-    switch (outcome.type) {
-        case 'error': {
-            const definition = customErrors?.find(candidate => candidate.errorConstructor.name === outcome.error)
-            if (!definition) {
-                throw new Error(`Investigation returned unregistered custom error: ${outcome.error}`)
-            }
-
-            throw new definition.errorConstructor(
-                parseParameter(definition.errorParameterSchema, outcome.errorSchema, `${outcome.error} parameters`),
-            )
-        }
-        case 'resultTool': {
-            const tool = resultTools?.find(resultTool => resultTool.name === outcome.toolName)
-            if (!tool) {
-                throw new Error(`Result tool ${outcome.toolName} is not registered`)
-            }
-
-            return await callTool(tool, outcome.input, toolContext, { signal })
-        }
+    const payload = parseOutcomePayload(outcome, resultSchema, customErrors, resultTools)
+    switch (payload.type) {
+        case 'error':
+            throw new payload.definition.errorConstructor(payload.parameter)
+        case 'resultTool':
+            return await callTool(payload.tool, payload.rawInput, toolContext, { signal })
         case 'result':
-            return parseWithSchema(resultSchema, outcome.result, 'investigation result') as SchemaInfer<S>
+            return payload.result
         case 'cannotDetermine':
-            throw new TrypatchCannotDetermineError(outcome.reason)
+            throw new TrypatchCannotDetermineError(payload.reason)
         case 'uncertain':
-            throw new TrypatchUncertainResultError(outcome.reason)
+            throw new TrypatchUncertainResultError(payload.reason)
         case 'noApplicableOutcome':
-            throw new TrypatchNoApplicableOutcomeError(outcome.reason)
+            throw new TrypatchNoApplicableOutcomeError(payload.reason)
     }
 }
 
 // Never throws, so onAiInvestigationEnd sees the AI's explanation alongside whatever error the outcome ends with.
 async function resolveOutcome<S extends Schema, C> (
-    outcome: InvestigationOutcome,
+    { outcome, source }: SourcedOutcome,
     resultSchema: S | undefined,
     customErrors: CustomErrorDefinition[] | undefined,
     resultTools: ResultTool<S, C>[] | undefined,
@@ -83,28 +122,45 @@ async function resolveOutcome<S extends Schema, C> (
             type: 'result',
             result: await applyOutcome(outcome, resultSchema, customErrors, resultTools, toolContext, signal),
             explanation: outcome.explanation,
+            source,
         }
     } catch (error) {
         return {
             type: 'error',
             error: error instanceof Error ? error : new Error(String(error), { cause: error }),
             explanation: outcome.explanation,
+            source,
         }
     }
 }
 
-async function requestOutcomeInOneTurn<C> (
+function createConversationRunner<C> (
     investigationProvider: InvestigationProviderConfig,
-    prompts: { systemPrompt: string, userPrompt: string },
-    outcomeSchema: JSONSchema,
+    systemPrompt: string,
+    limiter: InvestigationLimiterLike | undefined,
     options: LanguageModelInvestigationOptions<C>,
-): Promise<unknown> {
-    const conversation = await LanguageModelConversation.open(investigationProvider, prompts.systemPrompt, options)
-    try {
-        return await conversation.send(prompts.userPrompt, outcomeSchema)
-    } finally {
-        await conversation.close()
+): ConversationRunner {
+    return async (talk) => {
+        const talkInOpenConversation = async () => {
+            const conversation = await LanguageModelConversation.open(investigationProvider, systemPrompt, options)
+            try {
+                return await talk(conversation)
+            } finally {
+                await conversation.close()
+            }
+        }
+        return limiter ? await limiter.run(talkInOpenConversation) : await talkInOpenConversation()
     }
+}
+
+async function investigateInOneTurn (
+    runConversation: ConversationRunner,
+    userPrompt: string,
+    outcomeSchema: JSONSchema,
+    outcomeEnvelopeSchema: JSONSchema,
+): Promise<SourcedOutcome> {
+    const response = await runConversation(async conversation => await conversation.send(userPrompt, outcomeSchema))
+    return { outcome: parseProviderOutcome(response, outcomeEnvelopeSchema), source: 'investigation' }
 }
 
 export async function runAiInvestigation<S extends Schema, C> (
@@ -112,6 +168,7 @@ export async function runAiInvestigation<S extends Schema, C> (
     options: AiInvestigationOptions<S, C>,
     logger?: Logger,
     signal?: AbortSignal,
+    memory?: InvestigationMemory,
 ): Promise<unknown> {
     const {
         resultSchema,
@@ -131,22 +188,40 @@ export async function runAiInvestigation<S extends Schema, C> (
         : ctx.args
     const schemaOptions = outcomeSchemaOptions(options)
     const prompts = buildInvestigationPrompt(ctx, sanitizedArgs, investigationBehavior)
-    const requestOutcome = async (): Promise<unknown> => await requestOutcomeInOneTurn(investigationProvider, prompts, buildOutcomeSchema(schemaOptions), {
-        investigationTools: withSafeToolbox({ error: ctx.error, args: sanitizedArgs }, investigationTools, investigationBehavior.allowSafeToolbox),
+    const celVariables = memory ? buildCelCallVariables(ctx, sanitizedArgs) : undefined
+    const runConversation = createConversationRunner(investigationProvider, prompts.systemPrompt, limiter, {
+        investigationTools: createInvestigationToolbox({
+            callContext: { error: ctx.error, args: sanitizedArgs },
+            celVariables,
+            investigationTools,
+            allowSafeToolbox: investigationBehavior.allowSafeToolbox,
+        }),
         toolContext,
         vault: createInvestigationVault(redactConfig),
         mcpServers,
         logger,
         signal,
     })
-    const response = limiter ? await limiter.run(requestOutcome) : await requestOutcome()
+    const outcomeSchema = buildOutcomeSchema(schemaOptions)
+    const outcomeEnvelopeSchema = buildOutcomeEnvelopeSchema(schemaOptions)
 
-    const outcome = parseProviderOutcome(response, buildOutcomeEnvelopeSchema(schemaOptions))
-    const resolved = await resolveOutcome(outcome, resultSchema, customErrors, resultTools, toolContext, signal)
+    const sourcedOutcome = memory && celVariables
+        ? await memory.obtainOutcome({
+            celVariables,
+            userPrompt: prompts.userPrompt,
+            outcomeSchema,
+            outcomeEnvelopeSchema,
+            validateOutcomePayload: (outcome) => {
+                parseOutcomePayload(outcome, resultSchema, customErrors, resultTools)
+            },
+            runConversation,
+        })
+        : await investigateInOneTurn(runConversation, prompts.userPrompt, outcomeSchema, outcomeEnvelopeSchema)
+    const resolved = await resolveOutcome(sourcedOutcome, resultSchema, customErrors, resultTools, toolContext, signal)
     
     signal?.throwIfAborted()
 
-    logger?.info(`Investigation of ${qualifiedMethodName(ctx)} ended with outcome ${resolved.type}`, resolved.explanation)
+    logger?.info(`Investigation of ${qualifiedMethodName(ctx)} ended with outcome ${resolved.type} from ${resolved.source}`, resolved.explanation)
 
     await onAiInvestigationEnd?.(ctx, resolved)
 

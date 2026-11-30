@@ -196,8 +196,8 @@ describe('runAiInvestigation', () => {
             onAiInvestigationEnd,
         }, new Logger({ logger: loggerLike, verbosity: 'high' }))
 
-        expect(loggerLike.info).toHaveBeenCalledWith('[ssandir/trypatch] Investigation of Billing.run ended with outcome result', 'upstream renamed price')
-        expect(onAiInvestigationEnd).toHaveBeenCalledWith(ctx, { type: 'result', result: 'ok', explanation: 'upstream renamed price' })
+        expect(loggerLike.info).toHaveBeenCalledWith('[ssandir/trypatch] Investigation of Billing.run ended with outcome result from investigation', 'upstream renamed price')
+        expect(onAiInvestigationEnd).toHaveBeenCalledWith(ctx, { type: 'result', result: 'ok', explanation: 'upstream renamed price', source: 'investigation' })
     })
 
     it('should log the explanation of an outcome that ends with an error', async () => {
@@ -215,7 +215,7 @@ describe('runAiInvestigation', () => {
             investigationProvider,
         }, new Logger({ logger: loggerLike, verbosity: 'high' }))).rejects.toThrow(TrypatchCannotDetermineError)
         expect(loggerLike.info).toHaveBeenCalledWith(
-            '[ssandir/trypatch] Investigation of Billing.run ended with outcome error',
+            '[ssandir/trypatch] Investigation of Billing.run ended with outcome error from investigation',
             'the logs stop before the failure',
         )
     })
@@ -235,6 +235,7 @@ describe('runAiInvestigation', () => {
             type: 'error',
             error: expect.any(RetryableError),
             explanation: 'upstream is rate limiting',
+            source: 'investigation',
         })
     })
 
@@ -259,6 +260,7 @@ describe('runAiInvestigation', () => {
             type: 'error',
             error: expect.objectContaining({ message: 'backup unavailable', cause: 'backup unavailable' }),
             explanation: 'backup has the quote',
+            source: 'investigation',
         })
     })
 
@@ -276,6 +278,7 @@ describe('runAiInvestigation', () => {
             type: 'error',
             error: expect.any(Error),
             explanation: 'test explanation',
+            source: 'investigation',
         })
     })
 

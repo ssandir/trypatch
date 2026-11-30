@@ -1,15 +1,15 @@
 import { z } from 'zod/v4'
-import { buildOutcomeEnvelopeSchema, buildOutcomeSchema, parseProviderOutcome } from './outcomeSchema'
+import { buildOutcomeEnvelopeSchema, buildOutcomeSchema, parseProviderOutcome, type OutcomeSchema } from './outcomeSchema'
 import { TrypatchConfigError } from '../../../errors'
 import { defineTool } from '../tools'
 import type { CustomErrorDefinition } from '../../../types'
 
-function outcomeVariants (outcomeSchema: ReturnType<typeof buildOutcomeSchema>) {
+function outcomeVariants (outcomeSchema: OutcomeSchema) {
     const outcome = outcomeSchema.properties.outcome as { anyOf?: unknown[], properties?: { type: { enum: string[] } } }
     return outcome.anyOf ?? [outcome]
 }
 
-function variantTypes (outcomeSchema: ReturnType<typeof buildOutcomeSchema>): string[] {
+function variantTypes (outcomeSchema: OutcomeSchema): string[] {
     return outcomeVariants(outcomeSchema).map(variant => (variant as { properties: { type: { enum: string[] } } }).properties.type.enum[0]!)
 }
 

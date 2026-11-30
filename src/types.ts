@@ -4,6 +4,7 @@ import type { Tool, ToolParameters } from './investigation/aiInvestigation/tools
 import type { InvestigationProviderConfig } from './investigation/aiInvestigation/providers/types'
 import type { McpServerConfig } from './investigation/aiInvestigation/mcp/types'
 import type { InvestigationLimiterLike } from './investigation/aiInvestigation/limiter'
+import type { InvestigationMemoryOptions } from './investigation/aiInvestigation/memory'
 import type { Schema, SchemaInfer } from './schema/types'
 
 export type AnyMethod = (this: unknown, ...args: unknown[]) => unknown
@@ -194,6 +195,11 @@ export type AiInvestigationOptions<
      */
     limiter?: InvestigationLimiterLike
     /**
+     * Remembers investigated failures as CEL expressions the AI writes, so later calls failing the same way get their
+     * outcome without a provider call once it's trusted. Kept in memory per decorated method.
+     */
+    memory?: InvestigationMemoryOptions
+    /**
      * Called with the AI's outcome before the decorated method returns or rejects, but not when the investigation fails
      * before the AI picks an outcome. If it throws, the decorated method rejects with its original error.
      */
@@ -300,6 +306,8 @@ export type ResolvedOutcome<Result = unknown>
         result: Result
         /** Why the call failed and why this value is correct; redaction placeholders are restored. */
         explanation: string
+        /** Whether the outcome came from an investigation, a confirmation or memory. */
+        source: OutcomeSource
     }
     | {
         type: 'error'
@@ -307,7 +315,17 @@ export type ResolvedOutcome<Result = unknown>
         error: Error
         /** Why the call failed and why the AI picked this outcome; redaction placeholders are restored. */
         explanation: string
+        /** Whether the outcome came from an investigation, a confirmation or memory. */
+        source: OutcomeSource
     }
+
+/**
+ * Where an outcome came from: an `'investigation'`, the AI's `'memoryConfirmation'` of a remembered outcome, or
+ * `'memory'` without a provider call (see {@link AiInvestigationOptions.memory}). A memory outcome's `explanation` is
+ * the one from the investigation that learned it.
+ * @group Types
+ */
+export type OutcomeSource = 'investigation' | 'memoryConfirmation' | 'memory'
 
 /**
  * An error class that {@link CustomInvestigationOptions.investigate} may throw to replace the method's original error.

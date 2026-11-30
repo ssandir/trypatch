@@ -1,4 +1,5 @@
 import { withDeadline } from '../abort/withDeadline'
+import type { InvestigationMemory } from './aiInvestigation/memory'
 import { runAiInvestigation } from './aiInvestigation/runAiInvestigation'
 import { buildInvestigationContext } from './investigationContext'
 import { TrypatchFatalError, TrypatchLimitedError } from '../errors'
@@ -14,11 +15,12 @@ export async function investigateError<
     options: TrypatchOptions<S, C>,
     logger?: Logger,
     signal?: AbortSignal,
+    memory?: InvestigationMemory,
 ): Promise<unknown> {
     return await withDeadline(
         async deadlineSignal => 'customInvestigation' in options
             ? await options.customInvestigation.investigate(ctx, { signal: deadlineSignal })
-            : await runAiInvestigation(ctx, options.aiInvestigation, logger, deadlineSignal),
+            : await runAiInvestigation(ctx, options.aiInvestigation, logger, deadlineSignal, memory),
         { signal, timeout: { ms: options.timeoutMs, label: 'Investigation' } },
     )
 }
@@ -40,6 +42,7 @@ export async function runInvestigation<
     receiver: unknown,
     args: unknown[],
     timing: CallTiming,
+    memory?: InvestigationMemory,
 ): Promise<unknown> {
     let signal: AbortSignal | undefined
 
@@ -47,7 +50,7 @@ export async function runInvestigation<
         const investigationContext = buildInvestigationContext(error, methodDescriptor, receiver, args, timing)
         await options.onInvestigationStart?.(investigationContext)
         signal = options.getSignal?.(investigationContext)
-        return await investigateError(investigationContext, options, logger, signal)
+        return await investigateError(investigationContext, options, logger, signal, memory)
     } catch (investigationError) {
         // Whoever controls a signal handles its abort.
         signal?.throwIfAborted()

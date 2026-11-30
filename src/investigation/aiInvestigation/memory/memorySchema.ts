@@ -1,8 +1,6 @@
 import type { FromSchema, JSONSchema } from 'json-schema-to-ts'
-import type { Schema } from '../../../schema/types'
 import { parseWithSchema } from '../../../schema/utils'
-import type { buildOutcomeSchema } from '../outcomeSchema'
-import type { LearningResponse } from './types'
+import type { OutcomeSchema } from '../outcomeSchema'
 
 const explanationProperty = {
     explanation: { type: 'string', description: 'Why this verdict fits the current call.' },
@@ -24,7 +22,7 @@ export type LearnedExpressions = FromSchema<typeof learnedExpressionsSchema>
  * Adds the `memory` property a learning turn answers with next to its outcome: CEL expressions, or `null` when this
  * failure shouldn't be reused (it depends on time, external state or chance).
  */
-export function withLearnedExpressions (outcomeSchema: ReturnType<typeof buildOutcomeSchema>) {
+export function withLearnedExpressions (outcomeSchema: OutcomeSchema) {
     return {
         ...outcomeSchema,
         properties: {
@@ -40,9 +38,11 @@ export function withLearnedExpressions (outcomeSchema: ReturnType<typeof buildOu
     } as const satisfies JSONSchema
 }
 
+export type LearningResponse = FromSchema<ReturnType<typeof withLearnedExpressions>>
+
 /** Validates a learning turn's response against {@link withLearnedExpressions} applied to the outcome envelope. */
-export function parseLearningResponse (response: unknown, learningEnvelopeSchema: Schema): LearningResponse {
-    // Ajv checked the shape, and the envelope's outcome variants are InvestigationOutcome's.
+export function parseLearningResponse (response: unknown, learningEnvelopeSchema: ReturnType<typeof withLearnedExpressions>): LearningResponse {
+    // Ajv checked the response against the schema the type is derived from.
     return parseWithSchema(learningEnvelopeSchema, response, 'learning response') as LearningResponse
 }
 
@@ -63,24 +63,24 @@ export const confirmationSchema = {
                 },
                 {
                     type: 'object',
-                    description: 'This call fails the same way, but the builder must change to produce its correct outcome.',
+                    description: 'The remembered matcher or builder is wrong for this call: replace either or both.',
                     properties: {
-                        type: { enum: ['adjustBuilder'] },
+                        type: { enum: ['adjust'] },
                         ...explanationProperty,
-                        builder: { type: 'string', description: 'Replacement builder; it must produce the correct outcome for this call and for the first remembered call.' },
+                        matcher: {
+                            anyOf: [
+                                { type: 'string', description: 'Replacement matcher: true for the first remembered call and false for every call the matcher must not match. Make it false for this call when this call fails differently.' },
+                                { type: 'null', description: 'Keep the matcher.' },
+                            ],
+                        },
+                        builder: {
+                            anyOf: [
+                                { type: 'string', description: 'Replacement builder: keeps the first remembered call\'s outcome, and builds this call\'s correct outcome when the matcher still accepts this call.' },
+                                { type: 'null', description: 'Keep the builder.' },
+                            ],
+                        },
                     },
-                    required: ['type', 'explanation', 'builder'],
-                    additionalProperties: false,
-                },
-                {
-                    type: 'object',
-                    description: 'This call fails differently, so the memory must stop matching calls like it.',
-                    properties: {
-                        type: { enum: ['exclude'] },
-                        ...explanationProperty,
-                        exclusion: { type: 'string', description: 'CEL bool expression that is true for this call and false for the first remembered call; the memory then only matches calls its matcher accepts and no exclusion does.' },
-                    },
-                    required: ['type', 'explanation', 'exclusion'],
+                    required: ['type', 'explanation', 'matcher', 'builder'],
                     additionalProperties: false,
                 },
             ],

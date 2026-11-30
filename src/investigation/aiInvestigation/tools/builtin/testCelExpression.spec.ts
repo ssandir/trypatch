@@ -3,7 +3,7 @@ import { callTool } from '../tool'
 import { createTestCelExpressionTool } from './testCelExpression'
 
 describe('test_cel_expression tool', () => {
-    const callVariables: CelCallVariables = {
+    const celVariables: CelCallVariables = {
         error: { name: 'HttpError', message: 'Too many requests', status: 429 },
         args: [{ qty: 3 }],
         methodName: 'getQuote',
@@ -12,7 +12,7 @@ describe('test_cel_expression tool', () => {
     }
 
     async function test (kind: 'matcher' | 'builder', expression: string): Promise<string> {
-        return await callTool(createTestCelExpressionTool(callVariables), { kind, expression }, undefined, { signal: undefined })
+        return await callTool(createTestCelExpressionTool(celVariables), { kind, expression }, undefined, { signal: undefined })
     }
 
     it('evaluates a matcher or builder against the current call', async () => {
