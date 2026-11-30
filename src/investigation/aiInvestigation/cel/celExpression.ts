@@ -1,6 +1,6 @@
 import { Environment, type ParseResult } from '@marcbachmann/cel-js'
 import { CelExpressionError } from './CelExpressionError'
-import type { CompiledCelExpression } from './types'
+import type { CelCallVariables, CompiledCelExpression } from './types'
 
 // Mixed-type map literals let a builder write an outcome object. Optional types (`.?`) stay off since the library
 // marks them experimental; `has()` covers missing fields.
@@ -13,7 +13,12 @@ const environment = new Environment({
         maxMapEntries: 100,
         maxCallArguments: 8,
     },
-}).registerVariable('input', 'dyn')
+})
+    .registerVariable('error', 'dyn')
+    .registerVariable('args', 'list')
+    .registerVariable('methodName', 'string')
+    .registerVariable('methodMetadata', 'map')
+    .registerVariable('timing', 'map')
 
 function messageFromThrownValue (thrown: unknown): string {
     return thrown instanceof Error ? thrown.message : String(thrown)
@@ -27,7 +32,7 @@ function parseOrThrowCelError (source: string): ParseResult {
     }
 }
 
-function compileEvaluator (source: string, allowedTypes: readonly string[] | undefined): (input: unknown) => unknown {
+function compileEvaluator (source: string, allowedTypes: readonly string[] | undefined): (variables: CelCallVariables) => unknown {
     const parsed = parseOrThrowCelError(source)
     const checked = parsed.check()
     if (!checked.valid) {
@@ -37,10 +42,10 @@ function compileEvaluator (source: string, allowedTypes: readonly string[] | und
         throw new CelExpressionError(`CEL expression must return ${allowedTypes.join(' or ')}, but returns ${checked.type}`)
     }
 
-    return (input) => {
+    return (variables) => {
         try {
             // The library types results as `any`; `unknown` keeps callers checking them.
-            const result: unknown = parsed({ input })
+            const result: unknown = parsed(variables)
             return result
         } catch (error) {
             throw new CelExpressionError(`CEL evaluation failed: ${messageFromThrownValue(error)}`, { cause: error })
@@ -71,8 +76,8 @@ export function compileCelMatcher (source: string): CompiledCelExpression<boolea
     const run = compileEvaluator(source, ['bool', 'dyn'])
     return {
         source,
-        evaluate: (input) => {
-            const result = run(input)
+        evaluate: (variables) => {
+            const result = run(variables)
             if (typeof result !== 'boolean') {
                 throw new CelExpressionError(`CEL matcher must return a bool, but returned ${typeof result}`)
             }
@@ -86,6 +91,6 @@ export function compileCelBuilder (source: string): CompiledCelExpression<unknow
     const run = compileEvaluator(source, undefined)
     return {
         source,
-        evaluate: input => convertBigIntsToNumbers(run(input)),
+        evaluate: variables => convertBigIntsToNumbers(run(variables)),
     }
 }

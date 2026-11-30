@@ -1,3 +1,4 @@
 export { CelExpressionError } from './CelExpressionError'
+export { buildCelCallVariables } from './celCallVariables'
 export { compileCelBuilder, compileCelMatcher } from './celExpression'
-export type { CompiledCelExpression } from './types'
+export type { CelCallVariables, CompiledCelExpression } from './types'
