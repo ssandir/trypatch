@@ -1,3 +1,5 @@
+import { createMCPClient, type MCPClient } from '@ai-sdk/mcp'
+import { MockLanguageModelV4 } from 'ai/test'
 import { z } from 'zod/v4'
 import { TrypatchCannotDetermineError } from '../../errors'
 import { Logger } from '../../logger'
@@ -11,6 +13,7 @@ import { runAiInvestigation } from './runAiInvestigation'
 import { defineTool } from './tools'
 
 jest.mock('./providers/languageModel/createLanguageModel')
+jest.mock('@ai-sdk/mcp', () => ({ createMCPClient: jest.fn() }))
 
 function useOutcome (outcome: unknown): ReturnType<typeof mockLanguageModel> {
     const model = mockLanguageModel(mockOutcomeTurn(outcome))
@@ -308,6 +311,20 @@ describe('runAiInvestigation', () => {
             onAiInvestigationEnd,
         }, undefined, controller.signal)).rejects.toBe(reason)
         expect(onAiInvestigationEnd).not.toHaveBeenCalled()
+    })
+
+    it('should close MCP clients when the provider call fails', async () => {
+        const close = jest.fn().mockResolvedValue(undefined)
+        // Only the two methods the connection uses are mocked.
+        jest.mocked(createMCPClient).mockResolvedValue({ tools: jest.fn().mockResolvedValue({}), close } as unknown as MCPClient)
+        jest.mocked(createLanguageModel).mockReturnValue(new MockLanguageModelV4({ doGenerate: () => Promise.reject(new Error('provider down')) }))
+        const ctx = buildInvestigationContext(new Error('boom'), mockMethodDescriptor(), undefined, [], mockCallTiming())
+
+        await expect(runAiInvestigation(ctx, {
+            investigationProvider,
+            mcpServers: [{ name: 'grafana', type: 'http', url: 'https://mcp.internal/grafana' }],
+        })).rejects.toThrow('provider down')
+        expect(close).toHaveBeenCalledTimes(1)
     })
 
     it('should redact investigation prompts by default before calling the provider', async () => {

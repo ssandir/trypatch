@@ -1,7 +1,8 @@
 import { z } from 'zod/v4'
 import { jsonResponse, requestBody } from '../../../../test/fetch'
 import { buildOutcomeSchema } from '../../outcomeSchema'
-import { investigateWithLanguageModel } from './investigate'
+import type { InvestigationProviderConfig } from '../types'
+import { LanguageModelConversation } from './conversation'
 
 // Unlike investigate.spec.ts, createLanguageModel isn't mocked: each provider config runs the real AI SDK provider against a mocked fetch.
 describe('createLanguageModel', () => {
@@ -11,7 +12,15 @@ describe('createLanguageModel', () => {
     const outcomeText = JSON.stringify({
         outcome: { type: 'result', explanation: 'test explanation', result: { inStock: true } },
     })
-    const prompts = { systemPrompt: 'Investigate', userPrompt: 'Something failed' }
+
+    async function sendOneTurn (config: InvestigationProviderConfig): Promise<unknown> {
+        const conversation = await LanguageModelConversation.open(config, 'Investigate', {})
+        try {
+            return await conversation.send('Something failed', outcomeSchema)
+        } finally {
+            await conversation.close()
+        }
+    }
 
     const fetchMock: jest.MockedFunction<typeof fetch> = jest.fn()
 
@@ -32,12 +41,7 @@ describe('createLanguageModel', () => {
             usage: { input_tokens: 10, output_tokens: 10 },
         }))
 
-        const result = await investigateWithLanguageModel(
-            { provider: 'claude', apiKey: 'anthropic-key', fetch: fetchMock },
-            outcomeSchema,
-            prompts,
-            {},
-        )
+        const result = await sendOneTurn({ provider: 'claude', apiKey: 'anthropic-key', fetch: fetchMock })
 
         expect(result).toEqual({
             outcome: { type: 'result', explanation: 'test explanation', result: { inStock: true } },
@@ -68,12 +72,7 @@ describe('createLanguageModel', () => {
             usage: { input_tokens: 10, output_tokens: 10 },
         }))
 
-        const result = await investigateWithLanguageModel(
-            { provider: 'openai', apiKey: 'test-key', fetch: fetchMock },
-            outcomeSchema,
-            prompts,
-            {},
-        )
+        const result = await sendOneTurn({ provider: 'openai', apiKey: 'test-key', fetch: fetchMock })
 
         expect(result).toEqual({
             outcome: { type: 'result', explanation: 'test explanation', result: { inStock: true } },
@@ -96,18 +95,13 @@ describe('createLanguageModel', () => {
             usage: { prompt_tokens: 10, completion_tokens: 10 },
         }))
 
-        const result = await investigateWithLanguageModel(
-            {
-                provider: 'openai-compatible',
-                baseURL: 'http://localhost:11434/v1',
-                model: 'llama',
-                supportsStructuredOutputs: true,
-                fetch: fetchMock,
-            },
-            outcomeSchema,
-            prompts,
-            {},
-        )
+        const result = await sendOneTurn({
+            provider: 'openai-compatible',
+            baseURL: 'http://localhost:11434/v1',
+            model: 'llama',
+            supportsStructuredOutputs: true,
+            fetch: fetchMock,
+        })
 
         expect(result).toEqual({
             outcome: { type: 'result', explanation: 'test explanation', result: { inStock: true } },
@@ -123,7 +117,7 @@ describe('createLanguageModel', () => {
         // A client error isn't retried, so the first request is the only one.
         fetchMock.mockResolvedValue(new Response('{}', { status: 400 }))
 
-        await expect(investigateWithLanguageModel({ provider, apiKey: 'key', fetch: fetchMock }, outcomeSchema, prompts, {}))
+        await expect(sendOneTurn({ provider, apiKey: 'key', fetch: fetchMock }))
             .rejects.toThrow()
         expect(fetchMock).toHaveBeenCalledWith(url, expect.anything())
     })

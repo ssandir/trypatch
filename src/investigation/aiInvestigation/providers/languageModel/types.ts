@@ -17,3 +17,9 @@ export type McpConnection = {
     tools: ToolSet
     close: () => Promise<void>
 }
+
+export type InvestigationToolset = {
+    /** `undefined` when there are no tools, so none are offered to the model. */
+    tools: ToolSet | undefined
+    close: () => Promise<void>
+}

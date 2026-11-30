@@ -15,18 +15,41 @@ import { Logger } from '../../../../logger'
 import { defineTool } from '../../tools'
 import { buildOutcomeSchema } from '../../outcomeSchema'
 import { createLanguageModel } from './createLanguageModel'
-import { investigateWithLanguageModel } from './investigate'
+import type { InvestigationProviderConfig } from '../types'
+import { LanguageModelConversation } from './conversation'
+import type { LanguageModelInvestigationOptions } from './types'
 
 jest.mock('./createLanguageModel')
 jest.mock('@ai-sdk/mcp', () => ({ createMCPClient: jest.fn() }))
 jest.mock('@ai-sdk/mcp/mcp-stdio', () => ({ Experimental_StdioMCPTransport: jest.fn() }))
 
-describe('investigateWithLanguageModel', () => {
+describe('LanguageModelConversation', () => {
     const outcomeSchema = buildOutcomeSchema({
         resultSchema: z.object({ status: z.string() }),
     })
-    const prompts = { systemPrompt: 'Investigate', userPrompt: 'Something failed' }
     const config = { provider: 'claude', apiKey: 'key' } as const
+
+    async function sendOneTurn<C> (providerConfig: InvestigationProviderConfig, options: LanguageModelInvestigationOptions<C>): Promise<unknown> {
+        return (await sendTurns(providerConfig, 'Investigate', options, ['Something failed']))[0]
+    }
+
+    async function sendTurns<C> (
+        providerConfig: InvestigationProviderConfig,
+        systemPrompt: string,
+        options: LanguageModelInvestigationOptions<C>,
+        userPrompts: string[],
+    ): Promise<unknown[]> {
+        const conversation = await LanguageModelConversation.open(providerConfig, systemPrompt, options)
+        const responses: unknown[] = []
+        try {
+            for (const userPrompt of userPrompts) {
+                responses.push(await conversation.send(userPrompt, outcomeSchema))
+            }
+        } finally {
+            await conversation.close()
+        }
+        return responses
+    }
 
     function finalOutcome (status: string): MockGenerateResult {
         return mockOutcomeTurn({ type: 'result', explanation: 'test explanation', result: { status } })
@@ -68,7 +91,7 @@ describe('investigateWithLanguageModel', () => {
     ] as const)('should put the outcome schema in the prompt only when the provider can\'t enforce it (%s)', async (_label, providerConfig, schemaInPrompt) => {
         const model = useModel(finalOutcome('ok'))
 
-        await investigateWithLanguageModel(providerConfig, outcomeSchema, prompts, {})
+        await sendOneTurn(providerConfig, {})
 
         expect(promptText(model.doGenerateCalls[0], 'user').includes('Return JSON matching this schema')).toBe(schemaInPrompt)
     })
@@ -76,11 +99,44 @@ describe('investigateWithLanguageModel', () => {
     it('should return the outcome directly when the model calls no tools', async () => {
         const model = useModel(finalOutcome('rate limited'))
 
-        const result = await investigateWithLanguageModel(config, outcomeSchema, prompts, {})
+        const result = await sendOneTurn(config, {})
 
         expect(result).toEqual({ outcome: { type: 'result', explanation: 'test explanation', result: { status: 'rate limited' } } })
         expect(model.doGenerateCalls).toHaveLength(1)
         expect(model.doGenerateCalls[0]?.tools).toBeUndefined()
+    })
+
+    it('should send a follow-up turn after the earlier turns, tool rounds included', async () => {
+        const model = useModel(
+            mockToolCallTurn('lookup_order', { orderId: 'o-1' }),
+            finalOutcome('stuck'),
+            finalOutcome('still stuck'),
+        )
+
+        const responses = await sendTurns(config, 'Investigate', { investigationTools: [orderTool] }, ['Something failed', 'Is it still stuck?'])
+
+        expect(responses).toEqual([
+            { outcome: { type: 'result', explanation: 'test explanation', result: { status: 'stuck' } } },
+            { outcome: { type: 'result', explanation: 'test explanation', result: { status: 'still stuck' } } },
+        ])
+        const followUp = model.doGenerateCalls[2]
+        expect(followUp?.prompt.map(message => message.role)).toEqual(['system', 'user', 'assistant', 'tool', 'assistant', 'user'])
+        expect(promptText(followUp, 'user')).toContain('Is it still stuck?')
+        expect(followUp?.tools?.map(sentTool => sentTool.name)).toEqual(['lookup_order'])
+    })
+
+    it('should redact the system prompt and every turn, and restore every response', async () => {
+        const vault = createVault({ terms: ['secret-order'] })
+        const placeholder = String(vault.redact('secret-order'))
+        const model = useModel(finalOutcome(placeholder), finalOutcome(placeholder))
+
+        const responses = await sendTurns(config, 'Orders look like secret-order', { vault }, ['secret-order failed', 'Is secret-order still stuck?'])
+
+        expect(JSON.stringify(model.doGenerateCalls[1]?.prompt)).not.toContain('secret-order')
+        expect(responses).toEqual([
+            { outcome: { type: 'result', explanation: 'test explanation', result: { status: 'secret-order' } } },
+            { outcome: { type: 'result', explanation: 'test explanation', result: { status: 'secret-order' } } },
+        ])
     })
 
     it('should run investigation tools with the tool context and feed results into the next turn', async () => {
@@ -89,7 +145,7 @@ describe('investigateWithLanguageModel', () => {
             finalOutcome('order o-1 is stuck'),
         )
 
-        const result = await investigateWithLanguageModel(config, outcomeSchema, prompts, {
+        const result = await sendOneTurn(config, {
             investigationTools: [orderTool],
             toolContext: { region: 'eu' },
         })
@@ -112,7 +168,7 @@ describe('investigateWithLanguageModel', () => {
         })
         const model = useModel(mockToolCallTurn('flaky', {}), finalOutcome('database outage'))
 
-        const result = await investigateWithLanguageModel(config, outcomeSchema, prompts, {
+        const result = await sendOneTurn(config, {
             investigationTools: [failingTool],
         })
 
@@ -127,7 +183,7 @@ describe('investigateWithLanguageModel', () => {
             mockToolCallTurn('lookup_order', { orderId: 'o-3' }, 'call-3'),
         )
 
-        await expect(investigateWithLanguageModel({ ...config, maxToolIterations: 1 }, outcomeSchema, prompts, {
+        await expect(sendOneTurn({ ...config, maxToolIterations: 1 }, {
             investigationTools: [orderTool],
         })).rejects.toThrow('Investigation did not reach an outcome within 1 tool iterations')
         expect(model.doGenerateCalls).toHaveLength(2)
@@ -141,7 +197,7 @@ describe('investigateWithLanguageModel', () => {
             finalOutcome('stuck'),
         )
 
-        await investigateWithLanguageModel(config, outcomeSchema, prompts, {
+        await sendOneTurn(config, {
             investigationTools: [orderTool],
             vault,
         })
@@ -164,7 +220,7 @@ describe('investigateWithLanguageModel', () => {
         })
         useModel(mockToolCallTurn('signal_tool', {}), finalOutcome('done'))
 
-        await investigateWithLanguageModel(config, outcomeSchema, prompts, {
+        await sendOneTurn(config, {
             investigationTools: [signalTool],
             signal: controller.signal,
         })
@@ -211,7 +267,7 @@ describe('investigateWithLanguageModel', () => {
                 finalOutcome('checkout timed out'),
             )
 
-            const result = await investigateWithLanguageModel(config, outcomeSchema, prompts, {
+            const result = await sendOneTurn(config, {
                 investigationTools: [orderTool],
                 mcpServers: [{ ...grafana, headers: { Authorization: 'Bearer t' }, allowedTools: ['query_logs'] }],
                 logger,
@@ -227,11 +283,23 @@ describe('investigateWithLanguageModel', () => {
             expect(warn).not.toHaveBeenCalled()
         })
 
+        it('should keep clients connected across turns and close them once', async () => {
+            const client = mockClient()
+            jest.mocked(createMCPClient).mockResolvedValue(client)
+            const model = useModel(finalOutcome('a'), finalOutcome('b'))
+
+            await sendTurns(config, 'Investigate', { mcpServers: [grafana] }, ['Something failed', 'And now?'])
+
+            expect(createMCPClient).toHaveBeenCalledTimes(1)
+            expect(model.doGenerateCalls[1]?.tools?.map(sentTool => sentTool.name)).toContain('grafana__query_logs')
+            expect(client.close).toHaveBeenCalledTimes(1)
+        })
+
         it('should warn about allowed tools the server does not expose', async () => {
             jest.mocked(createMCPClient).mockResolvedValue(mockClient())
             useModel(finalOutcome('unknown'))
 
-            await investigateWithLanguageModel(config, outcomeSchema, prompts, {
+            await sendOneTurn(config, {
                 mcpServers: [{ ...grafana, allowedTools: ['query_logs', 'query_metrics', 'get_alerts'] }],
                 logger,
             })
@@ -243,7 +311,7 @@ describe('investigateWithLanguageModel', () => {
             jest.mocked(createMCPClient).mockResolvedValue(mockClient())
             useModel(finalOutcome('unknown'))
 
-            await investigateWithLanguageModel(config, outcomeSchema, prompts, {
+            await sendOneTurn(config, {
                 mcpServers: [{ name: 'db', type: 'stdio', command: 'npx', args: ['db-mcp'], env: { DB_URL: 'x' } }],
             })
 
@@ -256,7 +324,7 @@ describe('investigateWithLanguageModel', () => {
             useModel(finalOutcome('a'), finalOutcome('b'))
 
             for (let i = 0; i < 2; i++) {
-                await investigateWithLanguageModel(config, outcomeSchema, prompts, {
+                await sendOneTurn(config, {
                     mcpServers: [{ ...grafana, headers }],
                 })
             }
@@ -267,7 +335,7 @@ describe('investigateWithLanguageModel', () => {
         it('should skip a server whose header function throws, without connecting it', async () => {
             const model = useModel(finalOutcome('no logs'))
 
-            await investigateWithLanguageModel(config, outcomeSchema, prompts, {
+            await sendOneTurn(config, {
                 mcpServers: [{ ...grafana, headers: () => Promise.reject(new Error('vault sealed')) }],
                 logger,
             })
@@ -284,7 +352,7 @@ describe('investigateWithLanguageModel', () => {
                 .mockResolvedValueOnce(loki)
             const model = useModel(finalOutcome('probably a timeout'))
 
-            const result = await investigateWithLanguageModel(config, outcomeSchema, prompts, {
+            const result = await sendOneTurn(config, {
                 mcpServers: [grafana, { name: 'loki', type: 'http', url: 'https://loki.example.com/mcp' }],
                 logger,
             })
@@ -299,7 +367,7 @@ describe('investigateWithLanguageModel', () => {
             jest.mocked(createMCPClient).mockRejectedValue(new Error('down'))
             const model = useModel(finalOutcome('rate limited'))
 
-            const result = await investigateWithLanguageModel(config, outcomeSchema, prompts, {
+            const result = await sendOneTurn(config, {
                 mcpServers: [grafana],
                 logger,
             })
@@ -318,7 +386,7 @@ describe('investigateWithLanguageModel', () => {
                 finalOutcome('stuck'),
             )
 
-            await investigateWithLanguageModel(config, outcomeSchema, prompts, {
+            await sendOneTurn(config, {
                 mcpServers: [grafana],
                 vault,
             })
@@ -327,24 +395,13 @@ describe('investigateWithLanguageModel', () => {
             expect(JSON.stringify(model.doGenerateCalls[1]?.prompt)).not.toContain('secret-order')
         })
 
-        it('should close clients when the investigation fails', async () => {
-            const client = mockClient()
-            jest.mocked(createMCPClient).mockResolvedValue(client)
-            useModel(mockToolCallTurn('grafana__query_logs', { query: 'a' }), mockToolCallTurn('grafana__query_logs', { query: 'b' }, 'call-2'))
-
-            await expect(investigateWithLanguageModel({ ...config, maxToolIterations: 1 }, outcomeSchema, prompts, {
-                mcpServers: [grafana],
-            })).rejects.toThrow('did not reach an outcome')
-            expect(client.close).toHaveBeenCalledTimes(1)
-        })
-
         it('should warn about a failing close without changing the outcome', async () => {
             const client = mockClient()
             client.close.mockRejectedValue(new Error('already closed'))
             jest.mocked(createMCPClient).mockResolvedValue(client)
             useModel(finalOutcome('rate limited'))
 
-            const result = await investigateWithLanguageModel(config, outcomeSchema, prompts, {
+            const result = await sendOneTurn(config, {
                 mcpServers: [grafana],
                 logger,
             })
@@ -358,7 +415,7 @@ describe('investigateWithLanguageModel', () => {
             jest.mocked(createMCPClient).mockResolvedValue(client)
             useModel(finalOutcome('x'))
 
-            await expect(investigateWithLanguageModel(config, outcomeSchema, prompts, {
+            await expect(sendOneTurn(config, {
                 investigationTools: [defineTool({ name: 'grafana__lookup', description: 'x', execute: () => null })],
                 mcpServers: [grafana],
             })).rejects.toThrow('MCP tool "grafana__lookup" has the same name as an investigation tool')

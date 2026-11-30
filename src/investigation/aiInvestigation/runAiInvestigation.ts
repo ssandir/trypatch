@@ -1,3 +1,4 @@
+import type { JSONSchema } from 'json-schema-to-ts'
 import {
     TrypatchCannotDetermineError,
     TrypatchNoApplicableOutcomeError,
@@ -17,8 +18,10 @@ import type { Schema, SchemaInfer } from '../../schema/types'
 import { parseParameter, parseWithSchema } from '../../schema/utils'
 import { withSafeToolbox } from './tools/builtin'
 import { callTool } from './tools/tool'
-import { redactInvestigationPrompts, restoreInvestigationResponse } from './redact/flareRedact'
-import { investigateWithLanguageModel } from './providers/languageModel/investigate'
+import { createInvestigationVault } from './redact/flareRedact'
+import { LanguageModelConversation } from './providers/languageModel/conversation'
+import type { LanguageModelInvestigationOptions } from './providers/languageModel/types'
+import type { InvestigationProviderConfig } from './providers/types'
 import type { InvestigationOutcome } from './outcomeSchema'
 import {
     buildOutcomeEnvelopeSchema,
@@ -90,6 +93,20 @@ async function resolveOutcome<S extends Schema, C> (
     }
 }
 
+async function requestOutcomeInOneTurn<C> (
+    investigationProvider: InvestigationProviderConfig,
+    prompts: { systemPrompt: string, userPrompt: string },
+    outcomeSchema: JSONSchema,
+    options: LanguageModelInvestigationOptions<C>,
+): Promise<unknown> {
+    const conversation = await LanguageModelConversation.open(investigationProvider, prompts.systemPrompt, options)
+    try {
+        return await conversation.send(prompts.userPrompt, outcomeSchema)
+    } finally {
+        await conversation.close()
+    }
+}
+
 export async function runAiInvestigation<S extends Schema, C> (
     ctx: InvestigationContext,
     options: AiInvestigationOptions<S, C>,
@@ -113,19 +130,18 @@ export async function runAiInvestigation<S extends Schema, C> (
         ? investigationBehavior.sanitizeArgs(ctx.args)
         : ctx.args
     const schemaOptions = outcomeSchemaOptions(options)
-    const builtPrompts = buildInvestigationPrompt(ctx, sanitizedArgs, investigationBehavior)
-    const { prompts, vault } = redactInvestigationPrompts(builtPrompts, redactConfig)
-    const callProvider = async (): Promise<unknown> => await investigateWithLanguageModel(investigationProvider, buildOutcomeSchema(schemaOptions), prompts, {
+    const prompts = buildInvestigationPrompt(ctx, sanitizedArgs, investigationBehavior)
+    const requestOutcome = async (): Promise<unknown> => await requestOutcomeInOneTurn(investigationProvider, prompts, buildOutcomeSchema(schemaOptions), {
         investigationTools: withSafeToolbox({ error: ctx.error, args: sanitizedArgs }, investigationTools, investigationBehavior.allowSafeToolbox),
         toolContext,
-        vault,
+        vault: createInvestigationVault(redactConfig),
         mcpServers,
         logger,
         signal,
     })
-    const response = limiter ? await limiter.run(callProvider) : await callProvider()
+    const response = limiter ? await limiter.run(requestOutcome) : await requestOutcome()
 
-    const outcome = restoreInvestigationResponse(parseProviderOutcome(response, buildOutcomeEnvelopeSchema(schemaOptions)), vault)
+    const outcome = parseProviderOutcome(response, buildOutcomeEnvelopeSchema(schemaOptions))
     const resolved = await resolveOutcome(outcome, resultSchema, customErrors, resultTools, toolContext, signal)
     
     signal?.throwIfAborted()

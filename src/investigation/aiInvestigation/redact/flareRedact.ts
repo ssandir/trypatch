@@ -1,32 +1,11 @@
 import { createVault, type Vault, type VaultOptions } from 'flare-redact'
 
-export type InvestigationPrompts = {
-    systemPrompt: string
-    userPrompt: string
+export function createInvestigationVault (options: VaultOptions | false | undefined): Vault | undefined {
+    return options === false ? undefined : createVault(options)
 }
 
-export type RedactedInvestigationPrompts = {
-    prompts: InvestigationPrompts
-    vault: Vault | undefined
-}
-
-export function redactInvestigationPrompts (
-    prompts: InvestigationPrompts,
-    options: VaultOptions | false | undefined,
-): RedactedInvestigationPrompts {
-    if (options === false) {
-        return { prompts, vault: undefined }
-    }
-
-    const vault = createVault(options)
-
-    return {
-        prompts: {
-            systemPrompt: String(vault.redact(prompts.systemPrompt)),
-            userPrompt: String(vault.redact(prompts.userPrompt)),
-        },
-        vault,
-    }
+export function redactInvestigationText (text: string, vault: Vault | undefined): string {
+    return vault ? String(vault.redact(text)) : text
 }
 
 export function restoreInvestigationResponse<T> (
