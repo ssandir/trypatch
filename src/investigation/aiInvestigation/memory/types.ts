@@ -1,7 +1,7 @@
 import type { OutcomeSource } from '../../../types'
 import type { CelCallVariables } from '../cel'
 import type { InvestigationOutcome, OutcomePayloadSchemas, OutcomeSchema } from '../outcomeSchema'
-import type { LanguageModelConversation } from '../providers/languageModel/conversation'
+import type { ConversationRunner } from '../providers/languageModel/conversationRunner'
 import type { MemoryEntry } from './entries'
 
 /**
@@ -20,9 +20,6 @@ export type InvestigationMemoryOptions = {
 /** {@link InvestigationMemoryOptions} with every default filled in. */
 export type ResolvedMemoryOptions = Required<InvestigationMemoryOptions>
 
-/** Opens a conversation behind the limiter, runs `talk` and closes it. */
-export type ConversationRunner = <Result>(talk: (conversation: LanguageModelConversation) => Promise<Result>) => Promise<Result>
-
 /** A failed call and what memory needs to work out its outcome: the call's data, the investigation prompt and schemas, and model conversations. */
 export type OutcomeRequest = {
     celVariables: CelCallVariables
@@ -32,7 +29,8 @@ export type OutcomeRequest = {
     outcomeEnvelopeSchema: OutcomeSchema
     /** The method's own schemas, so memory can reject a builder whose payload doesn't fit before reusing it. */
     payloadSchemas: OutcomePayloadSchemas
-    runConversation: ConversationRunner
+    /** Only `run`, so memory doesn't depend on the tool context type the runner carries. */
+    conversationRunner: Pick<ConversationRunner<unknown>, 'run'>
 }
 
 /** What the expression checks need from a call to validate a builder's outcome. */

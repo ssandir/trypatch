@@ -18,12 +18,9 @@ import type { Schema, SchemaInfer } from '../../schema/types'
 import { createInvestigationToolbox } from './tools/builtin'
 import { callTool } from './tools/tool'
 import { createInvestigationVault } from './redact/flareRedact'
-import { LanguageModelConversation } from './providers/languageModel/conversation'
-import type { LanguageModelInvestigationOptions } from './providers/languageModel/types'
+import { ConversationRunner } from './providers/languageModel/conversationRunner'
 import { buildCelCallVariables } from './cel'
-import type { InvestigationLimiterLike } from './limiter'
-import type { ConversationRunner, InvestigationMemory, SourcedOutcome } from './memory'
-import type { InvestigationProviderConfig } from './providers/types'
+import type { InvestigationMemory, SourcedOutcome } from './memory'
 import type { InvestigationOutcome } from './outcomeSchema'
 import {
     buildOutcomeEnvelopeSchema,
@@ -85,32 +82,13 @@ async function resolveOutcome<S extends Schema, C> (
     }
 }
 
-function createConversationRunner<C> (
-    investigationProvider: InvestigationProviderConfig,
-    systemPrompt: string,
-    limiter: InvestigationLimiterLike | undefined,
-    options: LanguageModelInvestigationOptions<C>,
-): ConversationRunner {
-    return async (talk) => {
-        const talkInOpenConversation = async () => {
-            const conversation = await LanguageModelConversation.open(investigationProvider, systemPrompt, options)
-            try {
-                return await talk(conversation)
-            } finally {
-                await conversation.close()
-            }
-        }
-        return limiter ? await limiter.run(talkInOpenConversation) : await talkInOpenConversation()
-    }
-}
-
 async function investigateInOneTurn (
-    runConversation: ConversationRunner,
+    conversationRunner: Pick<ConversationRunner<unknown>, 'sendOneTurn'>,
     userPrompt: string,
     outcomeSchema: JSONSchema,
     outcomeEnvelopeSchema: JSONSchema,
 ): Promise<SourcedOutcome> {
-    const response = await runConversation(async conversation => await conversation.send(userPrompt, outcomeSchema))
+    const response = await conversationRunner.sendOneTurn(userPrompt, outcomeSchema)
     return { outcome: parseProviderOutcome(response, outcomeEnvelopeSchema), source: 'investigation' }
 }
 
@@ -140,7 +118,7 @@ export async function runAiInvestigation<S extends Schema, C> (
     const schemaOptions = outcomeSchemaOptions(options)
     const prompts = buildInvestigationPrompt(ctx, sanitizedArgs, investigationBehavior)
     const celVariables = memory ? buildCelCallVariables(ctx, sanitizedArgs) : undefined
-    const runConversation = createConversationRunner(investigationProvider, prompts.systemPrompt, limiter, {
+    const conversationRunner = new ConversationRunner(investigationProvider, prompts.systemPrompt, limiter, {
         investigationTools: createInvestigationToolbox({
             callContext: { error: ctx.error, args: sanitizedArgs },
             celVariables,
@@ -163,9 +141,9 @@ export async function runAiInvestigation<S extends Schema, C> (
             outcomeSchema,
             outcomeEnvelopeSchema,
             payloadSchemas: { resultSchema, customErrors, resultTools },
-            runConversation,
+            conversationRunner,
         })
-        : await investigateInOneTurn(runConversation, prompts.userPrompt, outcomeSchema, outcomeEnvelopeSchema)
+        : await investigateInOneTurn(conversationRunner, prompts.userPrompt, outcomeSchema, outcomeEnvelopeSchema)
     const resolved = await resolveOutcome(sourcedOutcome, resultSchema, customErrors, resultTools, toolContext, signal)
     
     signal?.throwIfAborted()

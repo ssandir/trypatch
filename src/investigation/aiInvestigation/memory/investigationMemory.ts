@@ -67,7 +67,7 @@ export class InvestigationMemory {
     }
 
     private async confirm (entry: MemoryEntry, builtOutcome: InvestigationOutcome, request: OutcomeRequest): Promise<SourcedOutcome> {
-        const confirmation = request.runConversation(async conversation => await this.confirmInConversation(conversation, entry, builtOutcome, request))
+        const confirmation = request.conversationRunner.run(async conversation => await this.confirmInConversation(conversation, entry, builtOutcome, request))
         this.runningConfirmations.set(entry.id, confirmation)
         try {
             return await confirmation
@@ -100,7 +100,8 @@ export class InvestigationMemory {
     }
 
     private async investigate (request: OutcomeRequest): Promise<SourcedOutcome> {
-        return await request.runConversation(async conversation => await this.learn(conversation, `${request.userPrompt}\n\n${buildLearningInstructions()}`, request))
+        const learningPrompt = `${request.userPrompt}\n\n${buildLearningInstructions()}`
+        return await request.conversationRunner.run(async conversation => await this.learn(conversation, learningPrompt, request))
     }
 
     private async learn (conversation: LanguageModelConversation, userPrompt: string, request: OutcomeRequest): Promise<SourcedOutcome> {
