@@ -66,8 +66,7 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
-      # TODO: drop --dry-run once trusted publishing is configured on npmjs.com.
-      - run: npm publish --dry-run --tag "$DIST_TAG"
+      - run: npm publish --tag "$DIST_TAG"
         env:
           DIST_TAG: ${{ needs.check.outputs.dist-tag }}
 
