@@ -1,0 +1,54 @@
+---
+title: Memory
+---
+
+# Memory
+
+The same failure tends to come back: an upstream rate limit, a renamed field, a product that's gone. With {@linkcode AiInvestigationOptions.memory | memory}, an investigation also writes down how to recognize the failure and how to build its outcome. Once enough investigations agree, later calls failing the same way get that outcome right away, without a provider call.
+
+{@includeCode ../examples/memory.ts#memory}
+
+## How it works
+
+- **Learning.** When no remembered failure matches, the call is investigated as usual. Next to its outcome, the AI writes a *matcher* (does a call fail the same way?) and a *builder* (what outcome does it get?) as [CEL](https://cel.dev) expressions. trypatch checks them against the call: the matcher must accept it and the builder must reproduce the outcome, with up to {@linkcode InvestigationMemoryOptions.expressionRetries | expressionRetries} more tries for the AI to fix them. The AI can also decline, e.g. when the outcome depends on the time.
+- **Confirming.** A later call that the matcher accepts gets a short confirmation turn instead of a full investigation: the AI sees the builder's outcome for this call and confirms or adjusts it. Other calls that match while it runs wait for it.
+- **Trusted.** Once {@linkcode InvestigationMemoryOptions.confirmationsRequired | confirmationsRequired} investigations agree (the learning one included), matching calls get the builder's outcome with no provider call and no {@linkcode AiInvestigationOptions.limiter | limiter} slot.
+- **Adjusting.** In a confirmation, the AI can replace the matcher, the builder or both. If the new matcher no longer accepts the call, the call fails differently and is investigated as a new failure in the same turn. An entry whose matcher wrongly accepts more than {@linkcode InvestigationMemoryOptions.maxNonMatchingCalls | maxNonMatchingCalls} calls is forgotten.
+- **Forgetting.** If a builder fails, or builds a value that doesn't fit your `resultSchema`, a result tool's parameters or a custom error's parameters, the entry is forgotten and the call is investigated.
+
+## Lifecycle
+
+```mermaid
+stateDiagram-v2
+    [*] --> Learned: an investigation's matcher and builder pass their checks (count 1)
+    Learned --> Confirming: a later call matches
+    Confirming --> Confirming: confirmed (count + 1)
+    Confirming --> Learned: adjusted (count back to 1)
+    Confirming --> Trusted: count reaches confirmationsRequired
+    Learned --> Trusted: confirmationsRequired is 1
+    Confirming --> Forgotten: builder fails, or too many wrongly matched calls
+    Trusted --> Forgotten: builder fails
+    Forgotten --> [*]
+```
+
+## What memory sees
+
+- **The failed call as the investigation sees it:** `error`, `args`, `methodName`, `methodMetadata` and `timing`. `args` are the ones after {@linkcode InvestigationBehavior.sanitizeArgs | sanitizeArgs}.
+- **Data properties only.** Errors and class instances become their own data properties (an error's `name`, `message` and `cause`, never its `stack`); getters and proxies aren't run.
+- **Remembered calls are stored.** Each entry keeps the call it was learned from and the calls its matcher wrongly accepted. Use `sanitizeArgs` to keep values out of memory, as you would out of prompts.
+
+## Sharing memory across processes
+
+By default each decorated method remembers in its own process, and memory is lost on restart. A {@linkcode InvestigationMemoryOptions.store | store} shares it across instances of your service and keeps it across deploys.
+
+{@includeCode ../examples/memory.ts#memory-store}
+
+- **Two methods.** An {@link InvestigationMemoryStore} only needs `get(key)` and `set(key, value)` with string values, so a `Keyv` instance works as is, and Redis, DynamoDB, S3 or similar take a few lines.
+- **A namespace is required.** {@linkcode InvestigationMemoryOptions.namespace | namespace} keeps each method's memory apart in a shared store. It's not derived from the class name, which can collide or change once your code is minified.
+- **One value per namespace.** Memory reads it on every failed call and rewrites it on every change. Its size grows with what's remembered, so pick a store whose value limit fits (DynamoDB items, for example, max out at 400 KB).
+- **Last write wins.** Processes changing the same namespace at once can overwrite each other's change; memory relearns or reconfirms what's lost.
+- **Unreadable values are replaced.** A value memory can't read (from a different trypatch version, or edited by hand) is logged as a warning and overwritten by the next change.
+
+## Monitoring
+
+{@linkcode AiInvestigationOptions.onAiInvestigationEnd | onAiInvestigationEnd} runs for every outcome, with its {@link OutcomeSource | source}: `'investigation'`, `'memoryConfirmation'` or `'memory'`. Outcomes from memory reuse the explanation of the investigation that learned them. See [Monitoring](./monitoring.md).

@@ -6,6 +6,7 @@
  * @document ../docs/redaction.md
  * @document ../docs/cancellation.md
  * @document ../docs/limiter.md
+ * @document ../docs/memory.md
  * @document ../docs/monitoring.md
  * @document ../docs/schemas.md
  * @document ../docs/providers.md

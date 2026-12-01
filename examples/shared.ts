@@ -27,5 +27,9 @@ export declare const metrics: {
 export declare const redisQuota: {
     tryTake: (key: string) => Promise<boolean>
 }
+export declare const redis: {
+    get: (key: string) => Promise<string | null>
+    set: (key: string, value: string) => Promise<unknown>
+}
 export declare const shutdownController: AbortController
 export declare function getProxyToken (): Promise<string>
