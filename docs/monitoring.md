@@ -14,7 +14,7 @@ When trypatch recovers a call, the caller sees a success, so the failure behind 
 
 ## `onAiInvestigationEnd`
 
-{@linkcode AiInvestigationOptions.onAiInvestigationEnd | onAiInvestigationEnd} runs once the AI's outcome has been applied, before the method returns or rejects. It gets the same context and a {@link ResolvedOutcome}: the value the method returns, or the error the outcome ended with (a custom or fallback error, or whatever failed while applying it, such as a result tool throwing), each with the AI's `explanation`.
+{@linkcode AiInvestigationOptions.onAiInvestigationEnd | onAiInvestigationEnd} runs once the AI's outcome has been applied, before the method returns or rejects. It gets the same context and a {@link ResolvedOutcome}: the value the method returns, or the error the outcome ended with (a custom or fallback error, or whatever failed while applying it, such as a result tool throwing), each with the AI's `explanation` and its {@link OutcomeSource | source}. With {@linkcode AiInvestigationOptions.memory | memory}, it also runs for outcomes reused from memory, without a provider call.
 
 {@includeCode ../examples/monitoring.ts#investigation-end}
 

@@ -1,3 +1,5 @@
+import { createMCPClient, type MCPClient } from '@ai-sdk/mcp'
+import { MockLanguageModelV4 } from 'ai/test'
 import { z } from 'zod/v4'
 import { TrypatchCannotDetermineError } from '../../errors'
 import { Logger } from '../../logger'
@@ -11,6 +13,7 @@ import { runAiInvestigation } from './runAiInvestigation'
 import { defineTool } from './tools'
 
 jest.mock('./providers/languageModel/createLanguageModel')
+jest.mock('@ai-sdk/mcp', () => ({ createMCPClient: jest.fn() }))
 
 function useOutcome (outcome: unknown): ReturnType<typeof mockLanguageModel> {
     const model = mockLanguageModel(mockOutcomeTurn(outcome))
@@ -193,8 +196,8 @@ describe('runAiInvestigation', () => {
             onAiInvestigationEnd,
         }, new Logger({ logger: loggerLike, verbosity: 'high' }))
 
-        expect(loggerLike.info).toHaveBeenCalledWith('[ssandir/trypatch] Investigation of Billing.run ended with outcome result', 'upstream renamed price')
-        expect(onAiInvestigationEnd).toHaveBeenCalledWith(ctx, { type: 'result', result: 'ok', explanation: 'upstream renamed price' })
+        expect(loggerLike.info).toHaveBeenCalledWith('[ssandir/trypatch] Investigation of Billing.run ended with outcome result from investigation', 'upstream renamed price')
+        expect(onAiInvestigationEnd).toHaveBeenCalledWith(ctx, { type: 'result', result: 'ok', explanation: 'upstream renamed price', source: 'investigation' })
     })
 
     it('should log the explanation of an outcome that ends with an error', async () => {
@@ -212,7 +215,7 @@ describe('runAiInvestigation', () => {
             investigationProvider,
         }, new Logger({ logger: loggerLike, verbosity: 'high' }))).rejects.toThrow(TrypatchCannotDetermineError)
         expect(loggerLike.info).toHaveBeenCalledWith(
-            '[ssandir/trypatch] Investigation of Billing.run ended with outcome error',
+            '[ssandir/trypatch] Investigation of Billing.run ended with outcome error from investigation',
             'the logs stop before the failure',
         )
     })
@@ -232,6 +235,7 @@ describe('runAiInvestigation', () => {
             type: 'error',
             error: expect.any(RetryableError),
             explanation: 'upstream is rate limiting',
+            source: 'investigation',
         })
     })
 
@@ -256,6 +260,7 @@ describe('runAiInvestigation', () => {
             type: 'error',
             error: expect.objectContaining({ message: 'backup unavailable', cause: 'backup unavailable' }),
             explanation: 'backup has the quote',
+            source: 'investigation',
         })
     })
 
@@ -273,6 +278,7 @@ describe('runAiInvestigation', () => {
             type: 'error',
             error: expect.any(Error),
             explanation: 'test explanation',
+            source: 'investigation',
         })
     })
 
@@ -308,6 +314,20 @@ describe('runAiInvestigation', () => {
             onAiInvestigationEnd,
         }, undefined, controller.signal)).rejects.toBe(reason)
         expect(onAiInvestigationEnd).not.toHaveBeenCalled()
+    })
+
+    it('should close MCP clients when the provider call fails', async () => {
+        const close = jest.fn().mockResolvedValue(undefined)
+        // Only the two methods the connection uses are mocked.
+        jest.mocked(createMCPClient).mockResolvedValue({ tools: jest.fn().mockResolvedValue({}), close } as unknown as MCPClient)
+        jest.mocked(createLanguageModel).mockReturnValue(new MockLanguageModelV4({ doGenerate: () => Promise.reject(new Error('provider down')) }))
+        const ctx = buildInvestigationContext(new Error('boom'), mockMethodDescriptor(), undefined, [], mockCallTiming())
+
+        await expect(runAiInvestigation(ctx, {
+            investigationProvider,
+            mcpServers: [{ name: 'grafana', type: 'http', url: 'https://mcp.internal/grafana' }],
+        })).rejects.toThrow('provider down')
+        expect(close).toHaveBeenCalledTimes(1)
     })
 
     it('should redact investigation prompts by default before calling the provider', async () => {

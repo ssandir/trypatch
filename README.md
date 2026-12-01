@@ -8,6 +8,7 @@
 - 🛡️ **Schema-checked values**: a value the AI builds is validated against your `resultSchema` (Zod or JSON Schema). [Schemas](docs/schemas.md)
 - 🔐 **Redaction**: secrets are replaced with placeholders before anything leaves your process. [Redaction](docs/redaction.md)
 - 🔧 **Tools**: investigation tools to look around, result tools to recover (retries, fallbacks, cache reads). [Tools](docs/tools.md), [MCP servers](docs/mcp-servers.md)
+- 🧠 **Memory**: repeated failures get their outcome without another provider call. [Memory](docs/memory.md)
 - 🧾 **No silent fallbacks**: without a correct value, callers get the original error. [How recovery works](docs/recovery.md#when-no-value-is-produced)
 - 🤖 **Providers**: OpenAI, Claude, or any OpenAI-compatible endpoint. [Providers](docs/providers.md)
 
@@ -59,6 +60,8 @@ When `getQuote` fails, the AI works out the `Quote` it should have returned. The
 - [MCP servers](docs/mcp-servers.md)
 - [Redaction](docs/redaction.md)
 - [Cancellation](docs/cancellation.md): abort signals and timeouts
+- [Limiting investigations](docs/limiter.md): caps on provider calls during error bursts
+- [Memory](docs/memory.md): reusing outcomes for failures that repeat, across processes with your own store
 - [Monitoring](docs/monitoring.md): callbacks and logging
 - [Schemas](docs/schemas.md)
 - [Providers](docs/providers.md)

@@ -1,1 +1,2 @@
-export { createSafeToolbox, withSafeToolbox } from './safeToolbox'
+export { createSafeToolbox } from './safeToolbox'
+export type { CallContext } from './types'

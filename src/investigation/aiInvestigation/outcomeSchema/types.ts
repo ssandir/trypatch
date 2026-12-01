@@ -1,12 +1,13 @@
-import type { Schema } from '../../../schema/types'
+import type { Schema, SchemaInfer } from '../../../schema/types'
 import type { CustomErrorDefinition, ResultTool } from '../../../types'
 import type {
     InvestigationCannotDetermineOutcome,
+    InvestigationErrorOutcome,
+    InvestigationExplicitResultOutcome,
     InvestigationNoApplicableOutcome,
+    InvestigationResultToolOutcome,
     InvestigationUncertainOutcome,
 } from './outcomeVariants'
-
-export type { InvestigationCannotDetermineOutcome, InvestigationNoApplicableOutcome, InvestigationUncertainOutcome }
 
 export type OutcomeSchemaOptions<C> = {
     resultSchema?: Schema
@@ -16,27 +17,6 @@ export type OutcomeSchemaOptions<C> = {
     allowCannotDetermine?: boolean | undefined
     allowUncertainResult?: boolean | undefined
     allowNoApplicableOutcome?: boolean | undefined
-}
-
-export type InvestigationErrorOutcome = {
-    type: 'error'
-    explanation: string
-    error: string
-    errorSchema: unknown
-}
-
-export type InvestigationResultToolOutcome = {
-    type: 'resultTool'
-    explanation: string
-    toolName: string
-    input: unknown
-}
-
-export type InvestigationExplicitResultOutcome = {
-    type: 'result'
-    explanation: string
-    /** Not parsed with `resultSchema` yet; a JSON-encoded string when there is none. */
-    result: unknown
 }
 
 /**
@@ -50,6 +30,22 @@ export type InvestigationOutcome
     = | InvestigationErrorOutcome
         | InvestigationResultToolOutcome
         | InvestigationExplicitResultOutcome
+        | InvestigationCannotDetermineOutcome
+        | InvestigationUncertainOutcome
+        | InvestigationNoApplicableOutcome
+
+/** The method's own schemas an outcome's payload must fit; a result tool only needs its name and parameters for that. */
+export type OutcomePayloadSchemas<S extends Schema = Schema, ResultToolLike extends Pick<ResultTool, 'name' | 'parameters'> = Pick<ResultTool, 'name' | 'parameters'>> = {
+    resultSchema?: S | undefined
+    customErrors?: CustomErrorDefinition[] | undefined
+    resultTools?: ResultToolLike[] | undefined
+}
+
+/** An outcome with its payload parsed by {@link OutcomePayloadSchemas}; a result tool's input is kept raw since `callTool` parses it. */
+export type ParsedOutcomePayload<S extends Schema, ResultToolLike>
+    = | { type: 'error', definition: CustomErrorDefinition, parameter: unknown }
+        | { type: 'resultTool', tool: ResultToolLike, rawInput: unknown }
+        | { type: 'result', result: SchemaInfer<S> }
         | InvestigationCannotDetermineOutcome
         | InvestigationUncertainOutcome
         | InvestigationNoApplicableOutcome

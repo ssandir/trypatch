@@ -5,12 +5,14 @@ export {
     outcomeSchemaPrompt,
     parseProviderOutcome,
 } from './outcomeSchema'
+export type { OutcomeSchema } from './outcomeSchema'
+export { parseOutcomePayload } from './outcomePayload'
 export type {
     InvestigationCannotDetermineOutcome,
     InvestigationErrorOutcome,
     InvestigationExplicitResultOutcome,
     InvestigationNoApplicableOutcome,
-    InvestigationOutcome,
     InvestigationResultToolOutcome,
     InvestigationUncertainOutcome,
-} from './types'
+} from './outcomeVariants'
+export type { InvestigationOutcome, OutcomePayloadSchemas, ParsedOutcomePayload } from './types'

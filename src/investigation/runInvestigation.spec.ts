@@ -5,12 +5,14 @@ import { buildInvestigationContext } from './investigationContext'
 import {
     TrypatchCannotDetermineError,
     TrypatchFatalError,
+    TrypatchLimitedError,
     TrypatchNoApplicableOutcomeError,
     TrypatchTimeoutError,
     TrypatchUncertainResultError,
 } from '../errors'
 import { Logger } from '../logger'
 import { defineTool } from './aiInvestigation/tools'
+import type { InvestigationLimiterLike } from './aiInvestigation/limiter'
 import type { InvestigationContext, TrypatchOptions } from '../types'
 import { mockMethodDescriptor } from '../test/mockMethodDecoratorContext'
 import { mockTimeoutSignal } from '../test/abort'
@@ -94,6 +96,55 @@ describe('runInvestigation', () => {
                 mockCallTiming(),
             )).rejects.toBe(originalError)
             expect(loggerLike.error).toHaveBeenCalledWith('[ssandir/trypatch] Investigation failed, rethrowing the original error', expect.any(Error))
+        })
+
+        it('should run the provider call through the limiter and skip with a warning once it rejects with TrypatchLimitedError', async () => {
+            const loggerLike = {
+                log: jest.fn(),
+                info: jest.fn(),
+                warn: jest.fn(),
+                error: jest.fn(),
+                debug: jest.fn(),
+            }
+            const model = useOutcome({ type: 'result', explanation: 'test explanation', result: { inStock: true } })
+            const onAiInvestigationEnd = jest.fn()
+            let limiterCalls = 0
+            const limiter: InvestigationLimiterLike = {
+                run: async (task) => {
+                    limiterCalls++
+                    if (limiterCalls > 1) {
+                        throw new TrypatchLimitedError()
+                    }
+                    return await task()
+                },
+            }
+            const investigate = (): Promise<unknown> => runInvestigation(
+                originalError,
+                {
+                    aiInvestigation: {
+                        resultSchema: schema,
+                        investigationProvider: { provider: 'openai', apiKey: 'test-key' },
+                        limiter,
+                        onAiInvestigationEnd,
+                    },
+                },
+                new Logger({ logger: loggerLike, verbosity: 'high' }),
+                mockMethodDescriptor(),
+                undefined,
+                [],
+                mockCallTiming(),
+            )
+
+            await expect(investigate()).resolves.toEqual({ inStock: true })
+            await expect(investigate()).rejects.toBe(originalError)
+
+            expect(model.doGenerateCalls).toHaveLength(1)
+            expect(onAiInvestigationEnd).toHaveBeenCalledTimes(1)
+            expect(loggerLike.warn).toHaveBeenCalledWith(
+                '[ssandir/trypatch] Investigation skipped, rethrowing the original error: No free limiter slot',
+                expect.any(TrypatchLimitedError),
+            )
+            expect(loggerLike.error).not.toHaveBeenCalled()
         })
 
         it('should log our own investigation timeout and rethrow the original error', async () => {

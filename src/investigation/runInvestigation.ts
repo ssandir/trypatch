@@ -1,7 +1,8 @@
 import { withDeadline } from '../abort/withDeadline'
+import type { InvestigationMemory } from './aiInvestigation/memory'
 import { runAiInvestigation } from './aiInvestigation/runAiInvestigation'
 import { buildInvestigationContext } from './investigationContext'
-import { TrypatchFatalError } from '../errors'
+import { TrypatchFatalError, TrypatchLimitedError } from '../errors'
 import type { Logger } from '../logger'
 import type { Schema } from '../schema/types'
 import type { CallTiming, InvestigationContext, MethodDescriptor, TrypatchOptions } from '../types'
@@ -14,11 +15,12 @@ export async function investigateError<
     options: TrypatchOptions<S, C>,
     logger?: Logger,
     signal?: AbortSignal,
+    memory?: InvestigationMemory,
 ): Promise<unknown> {
     return await withDeadline(
         async deadlineSignal => 'customInvestigation' in options
             ? await options.customInvestigation.investigate(ctx, { signal: deadlineSignal })
-            : await runAiInvestigation(ctx, options.aiInvestigation, logger, deadlineSignal),
+            : await runAiInvestigation(ctx, options.aiInvestigation, logger, deadlineSignal, memory),
         { signal, timeout: { ms: options.timeoutMs, label: 'Investigation' } },
     )
 }
@@ -40,6 +42,7 @@ export async function runInvestigation<
     receiver: unknown,
     args: unknown[],
     timing: CallTiming,
+    memory?: InvestigationMemory,
 ): Promise<unknown> {
     let signal: AbortSignal | undefined
 
@@ -47,10 +50,16 @@ export async function runInvestigation<
         const investigationContext = buildInvestigationContext(error, methodDescriptor, receiver, args, timing)
         await options.onInvestigationStart?.(investigationContext)
         signal = options.getSignal?.(investigationContext)
-        return await investigateError(investigationContext, options, logger, signal)
+        return await investigateError(investigationContext, options, logger, signal, memory)
     } catch (investigationError) {
         // Whoever controls a signal handles its abort.
         signal?.throwIfAborted()
+
+        // An expected skip under load, so it's a warning rather than an investigation failure.
+        if (investigationError instanceof TrypatchLimitedError) {
+            logger.warn(`Investigation skipped, rethrowing the original error: ${investigationError.message}`, investigationError)
+            throw error
+        }
 
         if (investigationError instanceof TrypatchFatalError) {
             throw investigationError
@@ -60,7 +69,7 @@ export async function runInvestigation<
             throw investigationError
         }
 
-        logger.error('[ssandir/trypatch] Investigation failed, rethrowing the original error', investigationError)
+        logger.error('Investigation failed, rethrowing the original error', investigationError)
         throw error
     }
 }

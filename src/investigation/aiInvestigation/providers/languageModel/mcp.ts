@@ -50,7 +50,7 @@ function exposeServerTools (server: McpServerConfig, tools: ToolSet, logger: Log
     const { allowedTools } = server
     const missing = allowedTools?.filter(name => !(name in tools)) ?? []
     if (missing.length > 0) {
-        logger.warn(`[ssandir/trypatch] MCP server "${server.name}" does not expose allowed tools ${missing.map(name => `"${name}"`).join(', ')}`)
+        logger.warn(`MCP server "${server.name}" does not expose allowed tools ${missing.map(name => `"${name}"`).join(', ')}`)
     }
 
     // Prefixing keeps two servers exposing the same tool name from colliding.
@@ -65,7 +65,7 @@ async function closeClients (clients: ConnectedMcpClient[], logger: Logger): Pro
     const results = await Promise.allSettled(clients.map(({ client }) => client.close()))
     results.forEach((result, index) => {
         if (result.status === 'rejected') {
-            logger.warn(`[ssandir/trypatch] Failed to close MCP client for server "${clients[index]!.name}"`, result.reason)
+            logger.warn(`Failed to close MCP client for server "${clients[index]!.name}"`, result.reason)
         }
     })
 }
@@ -90,7 +90,7 @@ export async function connectMcpTools (
             clients.push({ name: server.name, client: result.value.client })
             Object.assign(tools, exposeServerTools(server, result.value.tools, logger))
         } else {
-            logger.warn(`[ssandir/trypatch] MCP server "${server.name}" is unavailable and was skipped`, result.reason)
+            logger.warn(`MCP server "${server.name}" is unavailable and was skipped`, result.reason)
         }
     })
 

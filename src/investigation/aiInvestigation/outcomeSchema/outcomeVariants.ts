@@ -26,6 +26,8 @@ export function errorOutcomeVariant (definition: CustomErrorDefinition) {
         additionalProperties: false,
     } as const satisfies JSONSchema
 }
+export type InvestigationErrorOutcome = FromSchema<ReturnType<typeof errorOutcomeVariant>>
+
 
 export function resultToolOutcomeVariant<C> (tool: ResultTool<Schema, C>) {
     return {
@@ -41,6 +43,8 @@ export function resultToolOutcomeVariant<C> (tool: ResultTool<Schema, C>) {
         additionalProperties: false,
     } as const satisfies JSONSchema
 }
+export type InvestigationResultToolOutcome = FromSchema<ReturnType<typeof resultToolOutcomeVariant>>
+
 
 export function explicitResultOutcomeVariant (resultSchema: Schema) {
     return {
@@ -60,6 +64,9 @@ export function explicitResultOutcomeVariant (resultSchema: Schema) {
         additionalProperties: false,
     } as const satisfies JSONSchema
 }
+/** Its `result` isn't parsed with `resultSchema` yet, and is a JSON-encoded string when there is none. */
+export type InvestigationExplicitResultOutcome = FromSchema<ReturnType<typeof explicitResultOutcomeVariant>>
+
 
 export const cannotDetermineOutcomeVariant = {
     type: 'object',
