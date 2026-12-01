@@ -1,6 +1,6 @@
 import type { Logger } from '../../../logger'
 import { CelExpressionError } from '../cel'
-import type { InvestigationOutcome } from '../outcomeSchema'
+import { parseOutcomePayload, type InvestigationOutcome } from '../outcomeSchema'
 import type { LanguageModelConversation } from '../providers/languageModel/conversation'
 import { compileLearnedExpressions } from './expressionChecks'
 import { buildExpressionRetryPrompt } from './memoryPrompt'
@@ -16,7 +16,7 @@ async function sendLearningTurn (conversation: LanguageModelConversation, userPr
 
 function payloadFitsSchemas (outcome: InvestigationOutcome, request: OutcomeRequest): boolean {
     try {
-        request.validateOutcomePayload(outcome)
+        parseOutcomePayload(outcome, request.payloadSchemas)
         return true
     } catch {
         return false

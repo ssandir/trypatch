@@ -31,8 +31,8 @@ export function defineTool<
 }
 
 /** Parses input against the tool's `parameters`; throws when it doesn't match. */
-export function parseToolInput<InputSchema extends ToolParameters, ToolContext, Result> (
-    tool: Tool<InputSchema, ToolContext, Result>,
+export function parseToolInput<InputSchema extends ToolParameters> (
+    tool: Pick<Tool<InputSchema>, 'name' | 'parameters'>,
     input: unknown,
 ): SchemaInfer<InputSchema> {
     return parseParameter(tool.parameters, input, `parameters for tool ${tool.name}`) as SchemaInfer<InputSchema>

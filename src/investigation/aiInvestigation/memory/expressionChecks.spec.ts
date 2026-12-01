@@ -22,11 +22,7 @@ describe('expressionChecks', () => {
         return {
             celVariables,
             outcomeEnvelopeSchema,
-            validateOutcomePayload: (candidate) => {
-                if (candidate.type === 'result') {
-                    resultSchema.parse(candidate.result)
-                }
-            },
+            payloadSchemas: { resultSchema },
         }
     }
     const outcome: InvestigationOutcome = { type: 'result', explanation: 'Rate limited, so the list price applies', result: { price: 6 } }

@@ -1,6 +1,6 @@
 import type { OutcomeSource } from '../../../types'
 import type { CelCallVariables } from '../cel'
-import type { InvestigationOutcome, OutcomeSchema } from '../outcomeSchema'
+import type { InvestigationOutcome, OutcomePayloadSchemas, OutcomeSchema } from '../outcomeSchema'
 import type { LanguageModelConversation } from '../providers/languageModel/conversation'
 import type { MemoryEntry } from './entries'
 
@@ -30,13 +30,13 @@ export type OutcomeRequest = {
     userPrompt: string
     outcomeSchema: OutcomeSchema
     outcomeEnvelopeSchema: OutcomeSchema
-    /** Throws when the payload doesn't match the method's `resultSchema`, the result tool's `parameters` or the error's parameter schema. */
-    validateOutcomePayload: (outcome: InvestigationOutcome) => void
+    /** The method's own schemas, so memory can reject a builder whose payload doesn't fit before reusing it. */
+    payloadSchemas: OutcomePayloadSchemas
     runConversation: ConversationRunner
 }
 
 /** What the expression checks need from a call to validate a builder's outcome. */
-export type OutcomeCheckContext = Pick<OutcomeRequest, 'celVariables' | 'outcomeEnvelopeSchema' | 'validateOutcomePayload'>
+export type OutcomeCheckContext = Pick<OutcomeRequest, 'celVariables' | 'outcomeEnvelopeSchema' | 'payloadSchemas'>
 
 /** An outcome and where it came from. */
 export type SourcedOutcome = {

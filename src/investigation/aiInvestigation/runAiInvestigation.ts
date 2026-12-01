@@ -15,9 +15,8 @@ import type { Logger } from '../../logger'
 import { buildInvestigationPrompt } from './prompt/buildPrompt'
 import { qualifiedMethodName } from '../investigationContext'
 import type { Schema, SchemaInfer } from '../../schema/types'
-import { parseParameter, parseWithSchema } from '../../schema/utils'
 import { createInvestigationToolbox } from './tools/builtin'
-import { callTool, parseToolInput } from './tools/tool'
+import { callTool } from './tools/tool'
 import { createInvestigationVault } from './redact/flareRedact'
 import { LanguageModelConversation } from './providers/languageModel/conversation'
 import type { LanguageModelInvestigationOptions } from './providers/languageModel/types'
@@ -25,62 +24,14 @@ import { buildCelCallVariables } from './cel'
 import type { InvestigationLimiterLike } from './limiter'
 import type { ConversationRunner, InvestigationMemory, SourcedOutcome } from './memory'
 import type { InvestigationProviderConfig } from './providers/types'
-import type {
-    InvestigationCannotDetermineOutcome,
-    InvestigationNoApplicableOutcome,
-    InvestigationOutcome,
-    InvestigationUncertainOutcome,
-} from './outcomeSchema'
+import type { InvestigationOutcome } from './outcomeSchema'
 import {
     buildOutcomeEnvelopeSchema,
     buildOutcomeSchema,
     outcomeSchemaOptions,
+    parseOutcomePayload,
     parseProviderOutcome,
 } from './outcomeSchema'
-
-type ParsedOutcomePayload<S extends Schema, C>
-    = | { type: 'error', definition: CustomErrorDefinition, parameter: unknown }
-        | { type: 'resultTool', tool: ResultTool<S, C>, rawInput: unknown }
-        | { type: 'result', result: SchemaInfer<S> }
-        | InvestigationCannotDetermineOutcome
-        | InvestigationUncertainOutcome
-        | InvestigationNoApplicableOutcome
-
-/**
- * Parses an outcome's payload with the method's own schemas, which the envelope leaves out, without running a result
- * tool; throws when it doesn't fit. Memory uses it to reject a builder's payload before reusing it.
- */
-function parseOutcomePayload<S extends Schema, C> (
-    outcome: InvestigationOutcome,
-    resultSchema: S | undefined,
-    customErrors: CustomErrorDefinition[] | undefined,
-    resultTools: ResultTool<S, C>[] | undefined,
-): ParsedOutcomePayload<S, C> {
-    switch (outcome.type) {
-        case 'error': {
-            const definition = customErrors?.find(candidate => candidate.errorConstructor.name === outcome.error)
-            if (!definition) {
-                throw new Error(`Investigation returned unregistered custom error: ${outcome.error}`)
-            }
-            return { type: 'error', definition, parameter: parseParameter(definition.errorParameterSchema, outcome.errorSchema, `${outcome.error} parameters`) }
-        }
-        case 'resultTool': {
-            const tool = resultTools?.find(resultTool => resultTool.name === outcome.toolName)
-            if (!tool) {
-                throw new Error(`Result tool ${outcome.toolName} is not registered`)
-            }
-            parseToolInput(tool, outcome.input)
-            // callTool parses the raw input again, so a transforming schema never runs on already-parsed input.
-            return { type: 'resultTool', tool, rawInput: outcome.input }
-        }
-        case 'result':
-            return { type: 'result', result: parseWithSchema(resultSchema, outcome.result, 'investigation result') as SchemaInfer<S> }
-        case 'cannotDetermine':
-        case 'uncertain':
-        case 'noApplicableOutcome':
-            return outcome
-    }
-}
 
 async function applyOutcome<S extends Schema, C> (
     outcome: InvestigationOutcome,
@@ -90,7 +41,7 @@ async function applyOutcome<S extends Schema, C> (
     toolContext: C | undefined,
     signal: AbortSignal | undefined,
 ): Promise<SchemaInfer<S>> {
-    const payload = parseOutcomePayload(outcome, resultSchema, customErrors, resultTools)
+    const payload = parseOutcomePayload(outcome, { resultSchema, customErrors, resultTools })
     switch (payload.type) {
         case 'error':
             throw new payload.definition.errorConstructor(payload.parameter)
@@ -211,9 +162,7 @@ export async function runAiInvestigation<S extends Schema, C> (
             userPrompt: prompts.userPrompt,
             outcomeSchema,
             outcomeEnvelopeSchema,
-            validateOutcomePayload: (outcome) => {
-                parseOutcomePayload(outcome, resultSchema, customErrors, resultTools)
-            },
+            payloadSchemas: { resultSchema, customErrors, resultTools },
             runConversation,
         })
         : await investigateInOneTurn(runConversation, prompts.userPrompt, outcomeSchema, outcomeEnvelopeSchema)

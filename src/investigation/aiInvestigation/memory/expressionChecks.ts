@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import { CelExpressionError, compileCelBuilder, compileCelMatcher, type CompiledCelExpression } from '../cel'
-import { parseProviderOutcome, type InvestigationOutcome } from '../outcomeSchema'
+import { parseOutcomePayload, parseProviderOutcome, type InvestigationOutcome } from '../outcomeSchema'
 import type { LearnedExpressions } from './memorySchema'
 import type { MemoryEntry } from './entries'
 import type { AdjustedExpressions, OutcomeCheckContext } from './types'
@@ -13,14 +13,14 @@ function messageFromThrownValue (thrown: unknown): string {
  * Evaluates a builder for the call and validates the result as an outcome whose payload fits the method's schemas;
  * throws {@link CelExpressionError} when it doesn't.
  */
-export function buildOutcome (builder: CompiledCelExpression<unknown>, explanation: string, call: OutcomeCheckContext): InvestigationOutcome {
-    const built = builder.evaluate(call.celVariables)
+export function buildOutcome (builder: CompiledCelExpression<unknown>, explanation: string, outcomeCheckContext: OutcomeCheckContext): InvestigationOutcome {
+    const built = builder.evaluate(outcomeCheckContext.celVariables)
     if (typeof built !== 'object' || built === null || Array.isArray(built)) {
         throw new CelExpressionError('The builder must return the outcome as a map, e.g. {"type": "result", "result": ...}.')
     }
     try {
-        const outcome = parseProviderOutcome({ outcome: { ...built, explanation } }, call.outcomeEnvelopeSchema)
-        call.validateOutcomePayload(outcome)
+        const outcome = parseProviderOutcome({ outcome: { ...built, explanation } }, outcomeCheckContext.outcomeEnvelopeSchema)
+        parseOutcomePayload(outcome, outcomeCheckContext.payloadSchemas)
         return outcome
     } catch (error) {
         throw new CelExpressionError(`The builder's result is not a valid outcome: ${messageFromThrownValue(error)}`, { cause: error })
@@ -31,14 +31,14 @@ export function buildOutcome (builder: CompiledCelExpression<unknown>, explanati
 export function compileLearnedExpressions (
     expressions: LearnedExpressions,
     outcome: InvestigationOutcome,
-    call: OutcomeCheckContext,
+    outcomeCheckContext: OutcomeCheckContext,
 ): Pick<MemoryEntry, 'matcher' | 'builder'> {
     const matcher = compileCelMatcher(expressions.matcher)
     const builder = compileCelBuilder(expressions.builder)
-    if (!matcher.evaluate(call.celVariables)) {
+    if (!matcher.evaluate(outcomeCheckContext.celVariables)) {
         throw new CelExpressionError('The matcher returns false for the current call; it must be true for it.')
     }
-    const built = buildOutcome(builder, outcome.explanation, call)
+    const built = buildOutcome(builder, outcome.explanation, outcomeCheckContext)
     if (!isDeepStrictEqual(built, outcome)) {
         throw new CelExpressionError(`The builder doesn't reproduce your outcome for the current call; it returned ${JSON.stringify(built)}.`)
     }
@@ -53,7 +53,7 @@ export function compileLearnedExpressions (
 export function compileAdjustedExpressions (
     sources: { matcher: string | null, builder: string | null },
     entry: MemoryEntry,
-    call: OutcomeCheckContext,
+    outcomeCheckContext: OutcomeCheckContext,
 ): AdjustedExpressions {
     if (sources.matcher === null && sources.builder === null) {
         throw new CelExpressionError('An adjustment must replace the matcher, the builder or both.')
@@ -70,9 +70,9 @@ export function compileAdjustedExpressions (
     if (!isDeepStrictEqual(builder.evaluate(entry.firstCall), entry.builder.evaluate(entry.firstCall))) {
         throw new CelExpressionError('The adjusted builder changes the outcome for the first remembered call; it must keep it.')
     }
-    const matchesCall = matcher.evaluate(call.celVariables)
+    const matchesCall = matcher.evaluate(outcomeCheckContext.celVariables)
     if (matchesCall) {
-        buildOutcome(builder, entry.explanation, call)
+        buildOutcome(builder, entry.explanation, outcomeCheckContext)
     }
     return { matcher, builder, matchesCall }
 }
