@@ -4,7 +4,7 @@
 
 ## What it tests
 
-Two scenarios, against Claude, using the packed `@ssandir/trypatch` tarball exactly as a consumer would install it.
+Three scenarios, against Claude, using the packed `@ssandir/trypatch` tarball exactly as a consumer would install it.
 
 ### Changed response format (`claude.e2e.ts`)
 
@@ -20,6 +20,10 @@ The carrier stub is throttled: quote requests answer `503` with a `Retry-After: 
 
 The model has no investigation tools of its own, only the built-in `trypatch_builtin_wait` that trypatch adds by default, and one result tool, `retryQuoteRequest`, that replays the failed request. `allowDirectResultCreation` is off, so the only way to a `Quote` is to wait out `Retry-After` and then pick the retry. A served quote proves the wait was long enough; whether the model waited exactly once and for the full `Retry-After` goes under `soft`.
 
+### Memory over repeated failures (`claude-memory.e2e.ts`)
+
+The same format change as the first scenario, hit by three remote orders with different weights and destinations, so each gets a different quote. The `CarrierError` here carries the response body, like most HTTP client errors, so the served `eta_range` is part of the call's data. With `memory.confirmationsRequired: 2`, the first failure is investigated and the model writes a matcher and builder; the second gets a confirmation turn; the third gets its quote from the builder with no provider request. The test checks each quote against what the carrier served, the outcome sources (`investigation`, `memoryConfirmation`, `memory`) and the provider request count per call.
+
 ## Running
 
 Requires Node 22.12+ and an Anthropic API key.
@@ -30,7 +34,7 @@ echo 'ANTHROPIC_API_KEY=sk-ant-...' > .env
 npm test
 ```
 
-`npm test` builds the library, packs it, reinstalls the tarball here, type-checks, and runs the tests. Each run costs two investigations' worth of tokens (a few requests each, since the model calls tools). The retry scenario also spends at least 15 seconds waiting. The run fails if the key is missing.
+`npm test` builds the library, packs it, reinstalls the tarball here, type-checks, and runs the tests. Each run costs three investigations' worth of tokens plus one short confirmation turn (a few requests each, since the model calls tools). The retry scenario also spends at least 15 seconds waiting. The run fails if the key is missing.
 
 To run a single test:
 
@@ -40,6 +44,9 @@ npm test -- claude
 
 # Transient failure with Retry-After (claude-retry-after.e2e.ts)
 npm test -- claude-retry-after
+
+# Memory over repeated failures (claude-memory.e2e.ts)
+npm test -- claude-memory
 ```
 
 ## Running in CI
