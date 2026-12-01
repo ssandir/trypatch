@@ -12,9 +12,7 @@ export type {
     InvestigationErrorOutcome,
     InvestigationExplicitResultOutcome,
     InvestigationNoApplicableOutcome,
-    InvestigationOutcome,
     InvestigationResultToolOutcome,
     InvestigationUncertainOutcome,
-    OutcomePayloadSchemas,
-    ParsedOutcomePayload,
-} from './types'
+} from './outcomeVariants'
+export type { InvestigationOutcome, OutcomePayloadSchemas, ParsedOutcomePayload } from './types'

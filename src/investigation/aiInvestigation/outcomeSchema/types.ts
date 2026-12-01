@@ -2,11 +2,12 @@ import type { Schema, SchemaInfer } from '../../../schema/types'
 import type { CustomErrorDefinition, ResultTool } from '../../../types'
 import type {
     InvestigationCannotDetermineOutcome,
+    InvestigationErrorOutcome,
+    InvestigationExplicitResultOutcome,
     InvestigationNoApplicableOutcome,
+    InvestigationResultToolOutcome,
     InvestigationUncertainOutcome,
 } from './outcomeVariants'
-
-export type { InvestigationCannotDetermineOutcome, InvestigationNoApplicableOutcome, InvestigationUncertainOutcome }
 
 export type OutcomeSchemaOptions<C> = {
     resultSchema?: Schema
@@ -16,27 +17,6 @@ export type OutcomeSchemaOptions<C> = {
     allowCannotDetermine?: boolean | undefined
     allowUncertainResult?: boolean | undefined
     allowNoApplicableOutcome?: boolean | undefined
-}
-
-export type InvestigationErrorOutcome = {
-    type: 'error'
-    explanation: string
-    error: string
-    errorSchema: unknown
-}
-
-export type InvestigationResultToolOutcome = {
-    type: 'resultTool'
-    explanation: string
-    toolName: string
-    input: unknown
-}
-
-export type InvestigationExplicitResultOutcome = {
-    type: 'result'
-    explanation: string
-    /** Not parsed with `resultSchema` yet; a JSON-encoded string when there is none. */
-    result: unknown
 }
 
 /**

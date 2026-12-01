@@ -223,7 +223,7 @@ describe('trypatch', () => {
         it.each([0, 1.5])('should throw when created with memory.confirmationsRequired %s', (confirmationsRequired) => {
             expect(() => trypatch({
                 aiInvestigation: { investigationProvider, memory: { confirmationsRequired } },
-            })).toThrow('aiInvestigation.memory.confirmationsRequired must be a positive integer')
+            })).toThrow('aiInvestigation.memory.confirmationsRequired must be an integer of at least 1')
         })
 
         it('should throw when created with a JSON Schema that doesn\'t compile', () => {

@@ -2,58 +2,102 @@ import { randomUUID } from 'node:crypto'
 import type { Logger } from '../../../../logger'
 import type { CelCallVariables } from '../../cel'
 import { findMatchingEntry } from './entryMatching'
-import type { MemoryEntry, MemoryStore } from './types'
+import { CompiledExpressionCache, parseStoredEntries, stringifyStoredEntries } from './storedEntries'
+import type { InvestigationMemoryStore, MemoryEntry } from './types'
 
-// One more would mean the matcher keeps catching unrelated failures, so the entry is dropped instead.
-const MAX_NON_MATCHING_CALLS = 5
+const STORE_KEY_PREFIX = 'trypatch:memory:'
 
-/** One decorated method's remembered failures, and the only writer of their store; each method applies one rule. */
+function replaceEntry (entries: MemoryEntry[], replacement: MemoryEntry): MemoryEntry[] {
+    return entries.map(entry => entry.id === replacement.id ? replacement : entry)
+}
+
+/**
+ * One decorated method's remembered failures, and the only writer of their store; each method applies one rule. Every
+ * change reads the namespace's entries fresh and writes them back, so it builds on what other processes stored.
+ */
 export class MemoryEntries {
+    private readonly storeKey: string
+    private readonly expressions = new CompiledExpressionCache()
+
     constructor (
-        private readonly store: MemoryStore,
+        private readonly store: InvestigationMemoryStore,
+        namespace: string,
+        private readonly maxNonMatchingCalls: number,
         private readonly logger: Logger,
-    ) {}
+    ) {
+        this.storeKey = `${STORE_KEY_PREFIX}${namespace}`
+    }
 
     async find (celVariables: CelCallVariables): Promise<MemoryEntry | undefined> {
-        return findMatchingEntry(await this.store.list(), celVariables)
+        return findMatchingEntry(await this.read(), celVariables)
     }
 
     /** Stores a newly learned entry with one confirmation, unless an entry already matches its first call. */
     async remember (expressions: Pick<MemoryEntry, 'matcher' | 'builder'>, explanation: string, firstCall: CelCallVariables): Promise<void> {
+        const entries = await this.read()
         // Concurrent misses can learn the same failure; the entry stored first wins.
-        if (await this.find(firstCall)) {
+        if (findMatchingEntry(entries, firstCall)) {
             return
         }
-        await this.store.add({ id: randomUUID(), ...expressions, confirmations: 1, explanation, firstCall, nonMatchingCalls: [] })
+        await this.write([...entries, { id: randomUUID(), ...expressions, confirmations: 1, explanation, firstCall, nonMatchingCalls: [] }])
     }
 
     async recordConfirmation (entry: MemoryEntry): Promise<void> {
-        await this.store.incrementConfirmations(entry.id)
+        const entries = await this.read()
+        const current = entries.find(candidate => candidate.id === entry.id)
+        if (current) {
+            await this.write(replaceEntry(entries, { ...current, confirmations: current.confirmations + 1 }))
+        }
     }
 
     /**
      * Replaces the expressions and starts the count over, since they haven't been confirmed yet. A `nonMatchingCall` the
-     * old matcher wrongly accepted is kept for later checks; past the limit of those, the entry is forgotten instead.
+     * old matcher wrongly accepted is kept for later checks; past `maxNonMatchingCalls` of those, the entry is forgotten instead.
      */
     async adjust (
         entry: MemoryEntry,
         expressions: Pick<MemoryEntry, 'matcher' | 'builder'>,
         nonMatchingCall: CelCallVariables | undefined,
     ): Promise<void> {
-        if (nonMatchingCall && entry.nonMatchingCalls.length >= MAX_NON_MATCHING_CALLS) {
-            this.logger.info(`Forgetting a remembered failure whose matcher wrongly accepted more than ${MAX_NON_MATCHING_CALLS} calls`)
-            await this.forget(entry)
+        const entries = await this.read()
+        const current = entries.find(candidate => candidate.id === entry.id)
+        if (!current) {
             return
         }
-        await this.store.update(entry.id, {
+        if (nonMatchingCall && current.nonMatchingCalls.length >= this.maxNonMatchingCalls) {
+            this.logger.info(`Forgetting a remembered failure whose matcher wrongly accepted more than ${this.maxNonMatchingCalls} calls`)
+            await this.write(entries.filter(candidate => candidate.id !== entry.id))
+            return
+        }
+        await this.write(replaceEntry(entries, {
+            ...current,
             matcher: expressions.matcher,
             builder: expressions.builder,
             confirmations: 1,
-            nonMatchingCalls: nonMatchingCall ? [...entry.nonMatchingCalls, nonMatchingCall] : entry.nonMatchingCalls,
-        })
+            nonMatchingCalls: nonMatchingCall ? [...current.nonMatchingCalls, nonMatchingCall] : current.nonMatchingCalls,
+        }))
     }
 
     async forget (entry: MemoryEntry): Promise<void> {
-        await this.store.remove(entry.id)
+        const entries = await this.read()
+        await this.write(entries.filter(candidate => candidate.id !== entry.id))
+    }
+
+    private async read (): Promise<MemoryEntry[]> {
+        const value = await this.store.get(this.storeKey)
+        if (value === undefined) {
+            return []
+        }
+        try {
+            return parseStoredEntries(value, this.expressions)
+        } catch (error) {
+            // Memory is an optimization: an unreadable value (another version, or edited by hand) is relearned rather than fatal.
+            this.logger.warn(`Ignoring unreadable memory stored under ${this.storeKey}, which the next change overwrites`, error)
+            return []
+        }
+    }
+
+    private async write (entries: MemoryEntry[]): Promise<void> {
+        await this.store.set(this.storeKey, stringifyStoredEntries(entries))
     }
 }

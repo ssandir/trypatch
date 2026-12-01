@@ -1,3 +1,3 @@
 export { MemoryEntries } from './memoryEntries'
 export { InProcessMemoryStore } from './memoryStore'
-export type { MemoryEntry, MemoryStore } from './types'
+export type { InvestigationMemoryStore, MemoryEntry } from './types'

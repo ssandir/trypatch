@@ -2,7 +2,7 @@ import type { OutcomeSource } from '../../../types'
 import type { CelCallVariables } from '../cel'
 import type { InvestigationOutcome, OutcomePayloadSchemas, OutcomeSchema } from '../outcomeSchema'
 import type { ConversationRunner } from '../providers/languageModel/conversationRunner'
-import type { MemoryEntry } from './entries'
+import type { InvestigationMemoryStore, MemoryEntry } from './entries'
 
 /**
  * How {@link AiInvestigationOptions.memory} reuses outcomes.
@@ -15,6 +15,22 @@ export type InvestigationMemoryOptions = {
      * @defaultValue `3`
      */
     confirmationsRequired?: number
+    /**
+     * More turns to give the model when the matcher or builder it wrote fails its check; past them, the failure isn't
+     * remembered.
+     * @defaultValue `1`
+     */
+    expressionRetries?: number
+    /**
+     * How many calls a remembered matcher may wrongly accept, each found by a confirmation and kept out by adjusting it,
+     * before the entry is forgotten instead.
+     * @defaultValue `5`
+     */
+    maxNonMatchingCalls?: number
+    /** Shares memory across processes or keeps it across restarts; each decorated method otherwise keeps its own in this process. */
+    store?: InvestigationMemoryStore
+    /** Required with {@link store}: the key part that keeps this method's memory apart from others in the same store. */
+    namespace?: string
 }
 
 /** {@link InvestigationMemoryOptions} with every default filled in. */

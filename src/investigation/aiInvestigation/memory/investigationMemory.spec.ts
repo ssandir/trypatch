@@ -9,6 +9,7 @@ import { createLanguageModel } from '../providers/languageModel/createLanguageMo
 import { runAiInvestigation } from '../runAiInvestigation'
 import { TEST_CEL_EXPRESSION_TOOL_NAME } from '../tools/builtin'
 import { InvestigationMemory } from './investigationMemory'
+import type { InvestigationMemoryOptions } from './types'
 
 jest.mock('../providers/languageModel/createLanguageModel')
 
@@ -38,8 +39,8 @@ describe('InvestigationMemory', () => {
         return model
     }
 
-    function createMemory (confirmationsRequired: number): InvestigationMemory {
-        return new InvestigationMemory({ confirmationsRequired }, new Logger({ logger: { ...console, warn } }))
+    function createMemory (confirmationsRequired: number, options: InvestigationMemoryOptions = {}): InvestigationMemory {
+        return new InvestigationMemory({ confirmationsRequired, ...options }, new Logger({ logger: { ...console, warn } }))
     }
 
     async function callFailingWith (memory: InvestigationMemory, status: number, args: unknown[]): Promise<unknown> {
@@ -138,6 +139,33 @@ describe('InvestigationMemory', () => {
 
         expect(promptText(model.doGenerateCalls[1], 'user')).toContain('The matcher returns false for the current call')
         expect(model.doGenerateCalls).toHaveLength(2)
+    })
+
+    it('should send no retry turn with expressionRetries 0', async () => {
+        const model = useTurns(learningTurn(6, { matcher: 'error.status == 500', builder: priceBuilder }), learningTurn(10, null))
+        const memory = createMemory(1, { expressionRetries: 0 })
+
+        await callFailingWith(memory, 429, [{ qty: 3 }])
+        await callFailingWith(memory, 429, [{ qty: 5 }])
+
+        expect(promptText(model.doGenerateCalls[1], 'user')).not.toContain('failed their check')
+        expect(model.doGenerateCalls).toHaveLength(2)
+    })
+
+    it('should share what one process learned with another through a store under the same namespace', async () => {
+        const values = new Map<string, string>()
+        const store = {
+            get: (key: string) => Promise.resolve(values.get(key)),
+            set: (key: string, value: string) => Promise.resolve(values.set(key, value)),
+        }
+        const model = useTurns(learningTurn(6, rateLimitMemory))
+
+        await callFailingWith(createMemory(1, { store, namespace: 'pricing' }), 429, [{ qty: 3 }])
+        await expect(callFailingWith(createMemory(1, { store, namespace: 'pricing' }), 429, [{ qty: 5 }])).resolves.toEqual({ price: 10 })
+
+        expect([...values.keys()]).toEqual(['trypatch:memory:pricing'])
+        expect(model.doGenerateCalls).toHaveLength(1)
+        expect(sources()).toEqual(['investigation', 'memory'])
     })
 
     it('should not remember a failure whose expressions fail twice or that the model declines to remember', async () => {

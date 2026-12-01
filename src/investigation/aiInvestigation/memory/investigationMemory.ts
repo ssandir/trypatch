@@ -2,16 +2,13 @@ import type { Logger } from '../../../logger'
 import { CelExpressionError } from '../cel'
 import type { InvestigationOutcome } from '../outcomeSchema'
 import type { LanguageModelConversation } from '../providers/languageModel/conversation'
-import { InProcessMemoryStore, MemoryEntries, type MemoryEntry } from './entries'
+import { MemoryEntries, type MemoryEntry } from './entries'
 import { buildOutcome, compileAdjustedExpressions } from './expressionChecks'
 import { investigateAndLearn } from './learnEntry'
 import { buildConfirmationPrompt, buildLearningInstructions, buildRelearnPrompt } from './memoryPrompt'
 import { confirmationSchema, parseConfirmationVerdict } from './memorySchema'
 import { resolveMemoryOptions } from './memoryOptions'
 import type { InvestigationMemoryOptions, OutcomeRequest, ResolvedMemoryOptions, SourcedOutcome } from './types'
-
-// Turns that send a failed expression check back to the model; becomes a memory option in the next step.
-const EXPRESSION_RETRIES = 1
 
 /** Decides how one decorated method's failed call gets its outcome; {@link MemoryEntries} makes every change to what's remembered. */
 export class InvestigationMemory {
@@ -22,7 +19,7 @@ export class InvestigationMemory {
 
     constructor (options: InvestigationMemoryOptions, private readonly logger: Logger) {
         this.options = resolveMemoryOptions(options)
-        this.entries = new MemoryEntries(new InProcessMemoryStore(), logger)
+        this.entries = new MemoryEntries(this.options.store, this.options.namespace, this.options.maxNonMatchingCalls, logger)
     }
 
     /** The call's outcome from a trusted entry, a confirmation turn, or an investigation that learns a new entry. */
@@ -105,7 +102,7 @@ export class InvestigationMemory {
     }
 
     private async learn (conversation: LanguageModelConversation, userPrompt: string, request: OutcomeRequest): Promise<SourcedOutcome> {
-        const { outcome, expressions } = await investigateAndLearn(conversation, userPrompt, request, EXPRESSION_RETRIES, this.logger)
+        const { outcome, expressions } = await investigateAndLearn(conversation, userPrompt, request, this.options.expressionRetries, this.logger)
         if (expressions) {
             await this.entries.remember(expressions, outcome.explanation, request.celVariables)
         }
