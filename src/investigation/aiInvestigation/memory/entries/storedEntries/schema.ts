@@ -22,17 +22,25 @@ export const storedEntriesSchema = z.object({
         id: z.string(),
         matcher: z.string(),
         builder: storedBuilderSchema,
-        confirmations: z.number().int().min(0),
+        confirmations: z.number().int().min(1),
         explanation: z.string(),
         firstCall: storedCallSchema,
         nonMatchingCalls: z.array(storedCallSchema),
-        failedCalls: z.array(z.object({
-            call: storedCallSchema,
-            failedAt: z.date(),
-            failure: z.object({ type: z.literal('resultToolFailed'), toolName: z.string(), message: z.string() }),
-        })),
         rememberedAt: z.date(),
         lastMatchedAt: z.date(),
+    })),
+    failedEntries: z.array(z.object({
+        id: z.string(),
+        matcher: z.string(),
+        builder: storedBuilderSchema,
+        explanation: z.string(),
+        firstCall: storedCallSchema,
+        failedCall: storedCallSchema,
+        failedAt: z.date(),
+        failure: z.discriminatedUnion('type', [
+            z.object({ type: z.literal('builderFailed'), message: z.string() }),
+            z.object({ type: z.literal('resultToolFailed'), toolName: z.string(), message: z.string() }),
+        ]),
     })),
 })
 export type StoredEntries = z.infer<typeof storedEntriesSchema>

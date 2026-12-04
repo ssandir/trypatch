@@ -77,7 +77,6 @@ describe('expressionChecks', () => {
             explanation: outcome.explanation,
             firstCall: callWith(429, 3),
             nonMatchingCalls: [callWith(503, 3)],
-            failedCalls: [],
             rememberedAt: new Date('2026-11-30T10:00:00Z'),
             lastMatchedAt: new Date('2026-11-30T10:00:00Z'),
         }

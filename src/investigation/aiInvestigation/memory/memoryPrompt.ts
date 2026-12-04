@@ -1,7 +1,7 @@
 import type { CelCallVariables } from '../cel'
 import { formatForLLM } from '../prompt/formatForLLM'
 import { TEST_CEL_EXPRESSION_TOOL_NAME, waitTool } from '../tools/builtin'
-import type { FailedCall, MemoryEntry } from './entries'
+import type { FailedEntry, MemoryEntry } from './entries'
 import type { BuilderSource } from './memorySchema'
 import type { BuiltOutcome } from './types'
 
@@ -44,15 +44,29 @@ function formatCall (celVariables: CelCallVariables): string {
     return formatForLLM({ error: celVariables.error, args: celVariables.args })
 }
 
-function formatFailedCall ({ call, failedAt, failure }: FailedCall): string {
-    return `At ${failedAt.toISOString()}, result tool ${failure.toolName} failed with "${failure.message}" for this call: ${formatCall(call)}`
+function formatFailedEntry ({ matcher, builder, firstCall, failedCall, failedAt, failure }: FailedEntry, index: number): string {
+    const failedPart = failure.type === 'builderFailed' ? 'Its builder' : `The result tool ${failure.toolName} in its outcome`
+    return [
+        `${index + 1}. Matcher: ${matcher.source}`,
+        `Builder:\n${formatForLLM(builder.source)}`,
+        `Learned from this call: ${formatCall(firstCall)}`,
+        `${failedPart} failed at ${failedAt.toISOString()} with "${failure.message}" for this call: ${formatCall(failedCall)}`,
+    ].join('\n')
+}
+
+function describeFailedEntries (failedEntries: FailedEntry[]): string[] {
+    if (failedEntries.length === 0) {
+        return []
+    }
+    return [`Memory written earlier for calls like this one failed and is no longer used. Don't write expressions that fail the same way:\n${failedEntries.map(formatFailedEntry).join('\n\n')}`]
 }
 
 /** Appended to the investigation prompt when memory is on, asking for a matcher and builder next to the outcome. */
-export function buildLearningInstructions (): string {
+export function buildLearningInstructions (failedEntries: FailedEntry[]): string {
     return [
         'Other calls may fail the same way. Besides the outcome, write `memory`: a matcher that is true for calls failing the same way as this one, and a builder that produces the right outcome (without `explanation`) for any call the matcher accepts.',
         'Matching calls then get the builder\'s outcome without an investigation or you, so make the matcher as narrow as the cause: match on what identifies the failure.',
+        ...describeFailedEntries(failedEntries),
         BUILDER_GUIDE,
         'Set `memory` to `null` only when no builder can produce the right outcome for later calls, e.g. it depends on chance or on a judgment you would have to make again for each call.',
         CHECK_EXPRESSIONS_INSTRUCTION,
@@ -61,17 +75,17 @@ export function buildLearningInstructions (): string {
 }
 
 /** Appended to the investigation prompt when a remembered entry matched this call but isn't trusted yet. */
-export function buildConfirmationPrompt (entry: MemoryEntry, built: BuiltOutcome): string {
+export function buildConfirmationPrompt (entry: MemoryEntry, built: BuiltOutcome, failedEntries: FailedEntry[]): string {
     return [
         'A remembered matcher accepted this call. Decide whether its builder\'s outcome is correct for it, instead of investigating from scratch.',
         `Matcher: ${entry.matcher.source}`,
         `Builder:\n${formatForLLM(entry.builder.source)}`,
         ...entry.builder.steps.length > 0 ? [`The builder's steps already ran for this call and returned:\n${formatForLLM(built.stepResults)}`] : [],
         `Builder outcome for this call:\n${formatForLLM(built.outcome)}`,
-        `Remembered at ${entry.rememberedAt.toISOString()}, last matched a call at ${entry.lastMatchedAt.toISOString()}; ${entry.confirmations} investigation${entry.confirmations === 1 ? '' : 's'} agreed with it since it was learned, adjusted or its outcome last failed.`,
+        `Remembered at ${entry.rememberedAt.toISOString()}, last matched a call at ${entry.lastMatchedAt.toISOString()}, confirmed by ${entry.confirmations} investigation${entry.confirmations === 1 ? '' : 's'} including the one that learned it.`,
         `First remembered call, for which the builder is correct:\n${formatCall(entry.firstCall)}`,
         ...entry.nonMatchingCalls.length > 0 ? [`Calls the matcher must not match, numbered:\n${entry.nonMatchingCalls.map((nonMatchingCall, index) => `${index + 1}. ${formatCall(nonMatchingCall)}`).join('\n')}`] : [],
-        ...entry.failedCalls.length > 0 ? [`Its outcome failed for these recent calls, oldest first. A failure may have been temporary: confirm only if the outcome is still correct for this call, otherwise adjust so it doesn't fail the same way.\n${entry.failedCalls.map(formatFailedCall).join('\n')}`] : [],
+        ...describeFailedEntries(failedEntries),
         'Answer `confirm` if the builder outcome is correct. Otherwise answer `adjust`: a new matcher that rejects this call if it fails differently, a new builder that produces its correct outcome if it fails the same way, or both; set the one you keep to `null`.',
         BUILDER_GUIDE,
         CHECK_EXPRESSIONS_INSTRUCTION,
@@ -80,8 +94,8 @@ export function buildConfirmationPrompt (entry: MemoryEntry, built: BuiltOutcome
 }
 
 /** The turn after an adjustment that stopped matching this call: it still needs its own outcome, and a memory for errors like it. */
-export function buildRelearnPrompt (): string {
-    return `The adjustment is saved, and the memory no longer matches this call. Now investigate this call as a new failure and return its outcome.\n\n${buildLearningInstructions()}`
+export function buildRelearnPrompt (failedEntries: FailedEntry[]): string {
+    return `The adjustment is saved, and the memory no longer matches this call. Now investigate this call as a new failure and return its outcome.\n\n${buildLearningInstructions(failedEntries)}`
 }
 
 /** The one retry turn after a learned expression fails its check (it doesn't compile, or doesn't reproduce the outcome). */

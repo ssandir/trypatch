@@ -4,13 +4,13 @@ import { CelExpressionError } from '../cel'
 import type { SourcedOutcome } from '../outcomeSchema'
 import type { LanguageModelConversation } from '../providers/languageModel/conversation'
 import { runBuilder, ToolStepError } from './builder'
-import { MemoryEntries, type FailedCall, type MemoryEntry } from './entries'
+import { FAILED_ENTRIES_KEPT, MemoryEntries, type FailedEntry, type MemoryEntry } from './entries'
 import { compileAdjustedExpressions } from './expressionChecks'
 import { investigateAndLearn } from './learnEntry'
 import { buildConfirmationPrompt, buildLearningInstructions, buildRelearnPrompt } from './memoryPrompt'
 import { confirmationSchema, parseConfirmationVerdict } from './memorySchema'
 import { fillMemoryOptionDefaults } from './memoryOptions'
-import type { BuiltOutcome, InvestigationMemoryOptions, OutcomeRequest, MemoryOptionsWithDefaults } from './types'
+import type { BuilderRunResult, BuiltOutcome, InvestigationMemoryOptions, OutcomeRequest, MemoryOptionsWithDefaults } from './types'
 
 // What's left once the conversation closes: apply the outcome, then update memory.
 type ResolveAfterConversation<Result> = () => Promise<ResolvedOutcome<Result>>
@@ -31,11 +31,11 @@ export class InvestigationMemory {
     /** The call's resolved outcome from a trusted entry, a confirmation turn, or an investigation that learns a new entry. */
     async resolveOutcome<Result> (request: OutcomeRequest<Result>): Promise<ResolvedOutcome<Result>> {
         // A trusted entry needs no provider turn, so it skips the conversation.
-        const entry = await this.entries.find(request.celVariables)
+        const { entry } = await this.entries.findMatches(request.celVariables)
         if (entry && this.isTrusted(entry)) {
-            const trustedBuilt = await this.runBuilderOrForgetEntry(entry, request)
-            if (trustedBuilt) {
-                return await this.resolveAndUpdateEntry(entry, { outcome: trustedBuilt.outcome, source: 'memory' }, request)
+            const builderRun = await this.runBuilderOrMarkFailed(entry, request)
+            if (builderRun.type === 'builderSucceeded') {
+                return await this.resolveAndUpdateEntry(entry, { outcome: builderRun.built.outcome, source: 'memory' }, request)
             }
         }
 
@@ -45,36 +45,38 @@ export class InvestigationMemory {
 
     // Decides only once the conversation starts, since `run` may wait before starting it and this or another process may have remembered the failure meanwhile.
     private async decideInConversation<Result> (conversation: LanguageModelConversation, request: OutcomeRequest<Result>): Promise<ResolveAfterConversation<Result>> {
-        const entry = await this.entries.find(request.celVariables)
-        if (entry) {
-            // Tool steps hold the conversation's limiter slot here, since a confirmation turn shows the model their outcome.
-            const built = await this.runBuilderOrForgetEntry(entry, request)
-            if (built && this.isTrusted(entry)) {
-                return async () => await this.resolveAndUpdateEntry(entry, { outcome: built.outcome, source: 'memory' }, request)
-            }
-            if (built) {
-                return await this.confirmInConversation(conversation, entry, built, request)
-            }
+        const { entry, failedEntries } = await this.entries.findMatches(request.celVariables)
+        if (!entry) {
+            return await this.learnInConversation(conversation, `${request.userPrompt}\n\n${buildLearningInstructions(failedEntries)}`, request)
         }
-        return await this.learnInConversation(conversation, `${request.userPrompt}\n\n${buildLearningInstructions()}`, request)
+        // Tool steps hold the conversation's limiter slot here, since a confirmation turn shows the model their outcome.
+        const builderRun = await this.runBuilderOrMarkFailed(entry, request)
+        if (builderRun.type === 'builderFailed') {
+            const failedEntriesToShow = [...failedEntries, builderRun.failedEntry].slice(-FAILED_ENTRIES_KEPT)
+            return await this.learnInConversation(conversation, `${request.userPrompt}\n\n${buildLearningInstructions(failedEntriesToShow)}`, request)
+        }
+        if (this.isTrusted(entry)) {
+            return async () => await this.resolveAndUpdateEntry(entry, { outcome: builderRun.built.outcome, source: 'memory' }, request)
+        }
+        return await this.confirmInConversation(conversation, entry, builderRun.built, failedEntries, request)
     }
 
     private isTrusted (entry: MemoryEntry): boolean {
         return entry.confirmations >= this.options.confirmationsRequired
     }
 
-    private async runBuilderOrForgetEntry (entry: MemoryEntry, request: OutcomeRequest<unknown>): Promise<BuiltOutcome | undefined> {
+    private async runBuilderOrMarkFailed (entry: MemoryEntry, request: OutcomeRequest<unknown>): Promise<BuilderRunResult> {
         try {
-            return await runBuilder(entry.builder, entry.explanation, request)
+            return { type: 'builderSucceeded', built: await runBuilder(entry.builder, entry.explanation, request) }
         } catch (error) {
             // A tool step stopped by the call's abort says nothing about the entry.
             request.signal?.throwIfAborted()
             if (!(error instanceof CelExpressionError || error instanceof ToolStepError)) {
                 throw error
             }
-            this.logger.warn(`Forgetting a remembered failure whose builder failed: ${error.message}`)
-            await this.entries.forget(entry)
-            return undefined
+            this.logger.warn(`No longer reusing a remembered failure whose builder failed: ${error.message}`)
+            const failedEntry = await this.entries.markFailed(entry, request.celVariables, { type: 'builderFailed', message: error.message })
+            return { type: 'builderFailed', failedEntry }
         }
     }
 
@@ -82,9 +84,10 @@ export class InvestigationMemory {
         conversation: LanguageModelConversation,
         entry: MemoryEntry,
         built: BuiltOutcome,
+        failedEntries: FailedEntry[],
         request: OutcomeRequest<Result>,
     ): Promise<ResolveAfterConversation<Result>> {
-        const prompt = `${request.userPrompt}\n\n${buildConfirmationPrompt(entry, built)}`
+        const prompt = `${request.userPrompt}\n\n${buildConfirmationPrompt(entry, built, failedEntries)}`
         const verdict = parseConfirmationVerdict(await conversation.send(prompt, confirmationSchema))
         if (verdict.type === 'confirm') {
             await this.entries.recordConfirmation(entry)
@@ -101,7 +104,7 @@ export class InvestigationMemory {
             return async () => await this.resolveAndUpdateEntry(entry, { outcome: adjustedBuilt.outcome, source: 'memoryConfirmation' }, request)
         }
         await this.entries.adjust(entry, adjusted, request.celVariables)
-        return await this.learnInConversation(conversation, buildRelearnPrompt(), request)
+        return await this.learnInConversation(conversation, buildRelearnPrompt(failedEntries), request)
     }
 
     private async learnInConversation<Result> (conversation: LanguageModelConversation, userPrompt: string, request: OutcomeRequest<Result>): Promise<ResolveAfterConversation<Result>> {
@@ -120,9 +123,9 @@ export class InvestigationMemory {
         const { outcome } = sourcedOutcome
         // Error outcomes are the remembered decision and other payloads were checked before they were remembered or reused, so only a result tool fails here.
         if (resolved.type === 'error' && outcome.type === 'resultTool') {
-            this.logger.warn(`Confirming a remembered failure again, since its result tool ${outcome.toolName} failed`, resolved.error)
-            const failure: FailedCall['failure'] = { type: 'resultToolFailed', toolName: outcome.toolName, message: `${resolved.error.name}: ${resolved.error.message}` }
-            await this.entries.recordFailure(entry, { call: request.celVariables, failedAt: new Date(), failure })
+            this.logger.warn(`No longer reusing a remembered failure whose result tool ${outcome.toolName} failed`, resolved.error)
+            const message = `${resolved.error.name}: ${resolved.error.message}`
+            await this.entries.markFailed(entry, request.celVariables, { type: 'resultToolFailed', toolName: outcome.toolName, message })
         } else {
             await this.entries.recordMatch(entry)
         }

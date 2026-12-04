@@ -3,7 +3,7 @@ import type { CelBuilderVariables, CelCallVariables, CompiledCelExpression } fro
 import type { InvestigationOutcome, OutcomePayloadSchemas, OutcomeSchema, SourcedOutcome } from '../outcomeSchema'
 import type { ConversationRunner } from '../providers/languageModel/conversationRunner'
 import type { InvestigationToolset } from '../providers/languageModel/investigationToolset'
-import type { InvestigationMemoryStore, MemoryEntry } from './entries'
+import type { FailedEntry, InvestigationMemoryStore, MemoryEntry } from './entries'
 import type { BuilderSource, ExpressionStepSource, ToolCallStepSource } from './memorySchema'
 
 /**
@@ -74,6 +74,11 @@ export type BuiltOutcome = {
     /** Each step's result by step name. */
     stepResults: Record<string, unknown>
 }
+
+/** Running an entry's builder for a call: the outcome it built, or the entry set aside because the builder failed. */
+export type BuilderRunResult
+    = | { type: 'builderSucceeded', built: BuiltOutcome }
+        | { type: 'builderFailed', failedEntry: FailedEntry }
 
 /** What the expression checks need from a call to validate a builder's outcome. */
 export type OutcomeCheckContext = Pick<OutcomeRequest, 'celVariables' | 'outcomeEnvelopeSchema' | 'payloadSchemas' | 'toolset'>
