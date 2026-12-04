@@ -1,5 +1,5 @@
 import type { Schema, SchemaInfer } from '../../../schema/types'
-import type { CustomErrorDefinition, ResultTool } from '../../../types'
+import type { CustomErrorDefinition, OutcomeSource, ResultTool } from '../../../types'
 import type {
     InvestigationCannotDetermineOutcome,
     InvestigationErrorOutcome,
@@ -33,6 +33,11 @@ export type InvestigationOutcome
         | InvestigationCannotDetermineOutcome
         | InvestigationUncertainOutcome
         | InvestigationNoApplicableOutcome
+
+export type SourcedOutcome = {
+    outcome: InvestigationOutcome
+    source: OutcomeSource
+}
 
 /** The method's own schemas an outcome's payload must fit; a result tool only needs its name and parameters for that. */
 export type OutcomePayloadSchemas<S extends Schema = Schema, ResultToolLike extends Pick<ResultTool, 'name' | 'parameters'> = Pick<ResultTool, 'name' | 'parameters'>> = {

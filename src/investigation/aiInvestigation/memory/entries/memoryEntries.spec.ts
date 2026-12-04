@@ -1,6 +1,8 @@
 import { Logger } from '../../../../logger'
-import { compileCelBuilder, compileCelMatcher, type CelCallVariables } from '../../cel'
-import { MemoryEntries } from './memoryEntries'
+import { compileCelMatcher, type CelCallVariables } from '../../cel'
+import { builderWithoutSteps } from '../../../../test/memoryBuilder'
+import { compileBuilder } from '../builder'
+import { MATCH_RECORD_INTERVAL_MS, MemoryEntries } from './memoryEntries'
 import { InProcessMemoryStore } from './memoryStore'
 import { CompiledExpressionCache, parseStoredEntries } from './storedEntries'
 import type { MemoryEntry } from './types'
@@ -22,7 +24,10 @@ describe('MemoryEntries', () => {
     }
     const expressions = {
         matcher: compileCelMatcher('error.status >= 400'),
-        builder: compileCelBuilder('{"type": "result", "result": {"price": args[0].qty * 2.0}}'),
+        builder: compileBuilder({
+            steps: [{ type: 'toolCall', name: 'discount', toolName: 'lookup_discount', inputExpression: '{"qty": args[0].qty}' }],
+            outcomeExpression: '{"type": "result", "result": {"price": args[0].qty * 2.0 - steps.discount.percent}}',
+        }),
     }
 
     async function storedEntries (store: InProcessMemoryStore): Promise<MemoryEntry[]> {
@@ -41,15 +46,27 @@ describe('MemoryEntries', () => {
         return { entries, store, entry }
     }
 
+    const rememberedAt = new Date('2026-12-01T10:00:00Z')
+
+    function laterBy (ms: number): Date {
+        return new Date(rememberedAt.getTime() + ms)
+    }
+
+    beforeEach(() => {
+        jest.useFakeTimers({ now: rememberedAt, doNotFake: ['queueMicrotask', 'nextTick'] })
+    })
+
     afterEach(() => {
+        jest.useRealTimers()
         jest.clearAllMocks()
     })
 
     it('should store an entry under its namespace and read it back with its calls intact', async () => {
         const { entries, entry } = await rememberedEntry()
 
-        expect(entry).toMatchObject({ confirmations: 1, explanation: 'Rate limited', firstCall: callWithStatus(429), nonMatchingCalls: [] })
+        expect(entry).toMatchObject({ confirmations: 1, explanation: 'Rate limited', firstCall: callWithStatus(429), nonMatchingCalls: [], rememberedAt, lastMatchedAt: rememberedAt })
         expect(entry.matcher.source).toBe('error.status >= 400')
+        expect(entry.builder.source).toEqual(expressions.builder.source)
         expect((await entries.find(callWithStatus(503)))?.id).toBe(entry.id)
     })
 
@@ -63,16 +80,50 @@ describe('MemoryEntries', () => {
 
     it('should start the count over on an adjustment, keeping a call the old matcher wrongly accepted', async () => {
         const { entries, store, entry } = await rememberedEntry()
-        const adjusted = { matcher: compileCelMatcher('error.status == 429'), builder: compileCelBuilder('{"type": "result", "result": {"price": 1.0}}') }
+        const adjusted = { matcher: compileCelMatcher('error.status == 429'), builder: compileBuilder(builderWithoutSteps('{"type": "result", "result": {"price": 1.0}}')) }
         await entries.recordConfirmation(entry)
+        jest.setSystemTime(laterBy(1000))
         await entries.adjust(entry, adjusted, undefined)
         const [stillMatchingCall] = await storedEntries(store)
         await entries.adjust(entry, adjusted, callWithStatus(404))
         const [withNonMatchingCall] = await storedEntries(store)
 
-        expect(stillMatchingCall).toMatchObject({ confirmations: 1, nonMatchingCalls: [] })
-        expect(stillMatchingCall?.builder.source).toBe(adjusted.builder.source)
+        expect(stillMatchingCall).toMatchObject({ confirmations: 1, nonMatchingCalls: [], rememberedAt })
+        expect(stillMatchingCall?.builder.source).toEqual(adjusted.builder.source)
         expect(withNonMatchingCall).toMatchObject({ confirmations: 1, nonMatchingCalls: [callWithStatus(404)] })
+    })
+
+    it('should record a match only once MATCH_RECORD_INTERVAL_MS has passed since the last match', async () => {
+        const { entries, store, entry } = await rememberedEntry()
+        const set = jest.spyOn(store, 'set')
+
+        jest.setSystemTime(laterBy(MATCH_RECORD_INTERVAL_MS - 1))
+        await entries.recordMatch(entry)
+        expect(set).not.toHaveBeenCalled()
+
+        jest.setSystemTime(laterBy(MATCH_RECORD_INTERVAL_MS))
+        await entries.recordMatch(entry)
+        expect(await storedEntries(store)).toMatchObject([{ lastMatchedAt: laterBy(MATCH_RECORD_INTERVAL_MS) }])
+    })
+
+    it('should log a failed write when recording a match, without throwing', async () => {
+        const { entries, store, entry } = await rememberedEntry()
+        jest.spyOn(store, 'set').mockRejectedValue(new Error('Store unavailable'))
+        jest.setSystemTime(laterBy(MATCH_RECORD_INTERVAL_MS))
+
+        await entries.recordMatch(entry)
+
+        expect(warn).toHaveBeenCalledWith(`[ssandir/trypatch] Couldn't record when a remembered failure last matched under ${storeKey}`, expect.any(Error))
+    })
+
+    it('should not write when forgetting an entry that is already gone', async () => {
+        const { entries, store, entry } = await rememberedEntry()
+        await entries.forget(entry)
+        const set = jest.spyOn(store, 'set')
+
+        await entries.forget(entry)
+
+        expect(set).not.toHaveBeenCalled()
     })
 
     it('should forget an entry whose matcher wrongly accepts more calls than maxNonMatchingCalls', async () => {

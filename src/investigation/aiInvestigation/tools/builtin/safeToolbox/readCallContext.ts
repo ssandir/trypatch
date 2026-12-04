@@ -3,7 +3,7 @@ import { z } from 'zod/v4'
 import { formatForLLM } from '../../../prompt/formatForLLM'
 import { defineTool } from '../../tool'
 import { BUILTIN_TOOL_NAME_PREFIX } from '../constants'
-import type { CallContext } from './types'
+import type { SanitizedFailedCall } from './types'
 
 // The model asked for this one value, so it gets more room.
 const MAX_STRING_LENGTH = 50_000
@@ -75,7 +75,7 @@ function resolvePath (value: unknown, remainingPath: PathSegment[], resolvedPath
     return resolvePath(readSegment(value, resolvedPath, segment), rest, [...resolvedPath, segment])
 }
 
-export function createReadCallContextTool (callContext: CallContext) {
+export function createReadCallContextTool (sanitizedFailedCall: SanitizedFailedCall) {
     return defineTool({
         name: `${BUILTIN_TOOL_NAME_PREFIX}read_call_context`,
         description: 'Shows part of the failed call\'s error or arguments that the prompt cut short, e.g. shown as [Object], [Array], "... more items" or "... more characters". Getters are not invoked.',
@@ -85,7 +85,7 @@ export function createReadCallContextTool (callContext: CallContext) {
                 .describe('Property names and array indexes from the root, e.g. ["cause", "issues", 0] for error.cause.issues[0]. Empty for the root itself.'),
         }),
         execute: ({ root, path }): string => {
-            const value = resolvePath(callContext, [root, ...path])
+            const value = resolvePath(sanitizedFailedCall, [root, ...path])
             // inspect would quote a string and split it into concatenated lines, which is hard to read for a stack.
             if (typeof value === 'string') {
                 return value.slice(0, MAX_STRING_LENGTH)

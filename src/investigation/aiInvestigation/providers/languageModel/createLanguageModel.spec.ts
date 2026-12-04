@@ -3,6 +3,7 @@ import { jsonResponse, requestBody } from '../../../../test/fetch'
 import { buildOutcomeSchema } from '../../outcomeSchema'
 import type { InvestigationProviderConfig } from '../types'
 import { LanguageModelConversation } from './conversation'
+import { InvestigationToolset } from './investigationToolset'
 
 // Unlike investigate.spec.ts, createLanguageModel isn't mocked: each provider config runs the real AI SDK provider against a mocked fetch.
 describe('createLanguageModel', () => {
@@ -14,12 +15,8 @@ describe('createLanguageModel', () => {
     })
 
     async function sendOneTurn (config: InvestigationProviderConfig): Promise<unknown> {
-        const conversation = await LanguageModelConversation.open(config, 'Investigate', {})
-        try {
-            return await conversation.send('Something failed', outcomeSchema)
-        } finally {
-            await conversation.close()
-        }
+        const conversation = await LanguageModelConversation.open(config, 'Investigate', { toolset: new InvestigationToolset({}) })
+        return await conversation.send('Something failed', outcomeSchema)
     }
 
     const fetchMock: jest.MockedFunction<typeof fetch> = jest.fn()

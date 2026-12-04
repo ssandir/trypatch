@@ -1,5 +1,5 @@
 // Runs every *.e2e.ts file, or only the ones named on the command line (with or without `.e2e.ts`),
-// e.g. `npm test -- claude-retry-after`. Arguments starting with `-` are passed through to `node --test`.
+// e.g. `npm test -- claude-memory`. Arguments starting with `-` are passed through to `node --test`.
 import { spawnSync } from 'node:child_process'
 import console from 'node:console'
 import { readdirSync } from 'node:fs'

@@ -15,4 +15,4 @@ export type {
     InvestigationResultToolOutcome,
     InvestigationUncertainOutcome,
 } from './outcomeVariants'
-export type { InvestigationOutcome, OutcomePayloadSchemas, ParsedOutcomePayload } from './types'
+export type { InvestigationOutcome, OutcomePayloadSchemas, ParsedOutcomePayload, SourcedOutcome } from './types'

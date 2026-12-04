@@ -1,111 +1,133 @@
 import type { Logger } from '../../../logger'
+import type { ResolvedOutcome } from '../../../types'
 import { CelExpressionError } from '../cel'
-import type { InvestigationOutcome } from '../outcomeSchema'
+import type { SourcedOutcome } from '../outcomeSchema'
 import type { LanguageModelConversation } from '../providers/languageModel/conversation'
+import { runBuilder, ToolStepError } from './builder'
 import { MemoryEntries, type MemoryEntry } from './entries'
-import { buildOutcome, compileAdjustedExpressions } from './expressionChecks'
+import { compileAdjustedExpressions } from './expressionChecks'
 import { investigateAndLearn } from './learnEntry'
 import { buildConfirmationPrompt, buildLearningInstructions, buildRelearnPrompt } from './memoryPrompt'
 import { confirmationSchema, parseConfirmationVerdict } from './memorySchema'
-import { resolveMemoryOptions } from './memoryOptions'
-import type { InvestigationMemoryOptions, OutcomeRequest, ResolvedMemoryOptions, SourcedOutcome } from './types'
+import { fillMemoryOptionDefaults } from './memoryOptions'
+import type { BuiltOutcome, InvestigationMemoryOptions, LearnedOutcome, OutcomeRequest, MemoryOptionsWithDefaults } from './types'
 
-/** Decides how one decorated method's failed call gets its outcome; {@link MemoryEntries} makes every change to what's remembered. */
+// What's left once the conversation closes: apply the outcome, then update memory.
+type ResolveAfterConversation<Result> = () => Promise<ResolvedOutcome<Result>>
+
+/**
+ * Decides and resolves one decorated method's failed calls; {@link MemoryEntries} makes every change to what's remembered.
+ * Outcomes are resolved only after their conversation closes, so a result tool never holds a limiter slot.
+ */
 export class InvestigationMemory {
-    private readonly options: ResolvedMemoryOptions
+    private readonly options: MemoryOptionsWithDefaults
     private readonly entries: MemoryEntries
-    // Running confirmations by entry id, so other calls an entry matches wait for its verdict instead of asking again.
-    private readonly runningConfirmations = new Map<string, Promise<SourcedOutcome>>()
 
     constructor (options: InvestigationMemoryOptions, private readonly logger: Logger) {
-        this.options = resolveMemoryOptions(options)
+        this.options = fillMemoryOptionDefaults(options)
         this.entries = new MemoryEntries(this.options.store, this.options.namespace, this.options.maxNonMatchingCalls, logger)
     }
 
-    /** The call's outcome from a trusted entry, a confirmation turn, or an investigation that learns a new entry. */
-    async obtainOutcome (request: OutcomeRequest): Promise<SourcedOutcome> {
-        return await this.reuseConfirmOrInvestigate(request, false)
+    /** The call's resolved outcome from a trusted entry, a confirmation turn, or an investigation that learns a new entry. */
+    async resolveOutcome<Result> (request: OutcomeRequest<Result>): Promise<ResolvedOutcome<Result>> {
+        // A trusted entry needs no provider turn, so it skips the conversation.
+        const entry = await this.entries.find(request.celVariables)
+        if (entry && this.isTrusted(entry)) {
+            const trustedBuilt = await this.runBuilderOrForgetEntry(entry, request)
+            if (trustedBuilt) {
+                return await this.resolveAndUpdateEntry(entry, { outcome: trustedBuilt.outcome, source: 'memory' }, request)
+            }
+        }
+
+        const resolveAfterConversation = await request.conversationRunner.run(async conversation => await this.decideInConversation(conversation, request))
+        return await resolveAfterConversation()
     }
 
-    // No await between the running-confirmation check and `confirm` registering one, so two calls can't both start one.
-    private async reuseConfirmOrInvestigate (request: OutcomeRequest, waitedForConfirmation: boolean): Promise<SourcedOutcome> {
+    // Decides only once the conversation starts, since `run` may wait before starting it and this or another process may have remembered the failure meanwhile.
+    private async decideInConversation<Result> (conversation: LanguageModelConversation, request: OutcomeRequest<Result>): Promise<ResolveAfterConversation<Result>> {
         const entry = await this.entries.find(request.celVariables)
-        if (!entry) {
-            return await this.investigate(request)
+        if (entry) {
+            // Tool steps hold the conversation's limiter slot here, since a confirmation turn shows the model their outcome.
+            const built = await this.runBuilderOrForgetEntry(entry, request)
+            if (built && this.isTrusted(entry)) {
+                return async () => await this.resolveAndUpdateEntry(entry, { outcome: built.outcome, source: 'memory' }, request)
+            }
+            if (built) {
+                return await this.confirmInConversation(conversation, entry, built, request)
+            }
         }
+        return await this.learnInConversation(conversation, `${request.userPrompt}\n\n${buildLearningInstructions()}`, request)
+    }
 
-        const runningConfirmation = this.runningConfirmations.get(entry.id)
-        if (runningConfirmation) {
-            // A failed confirmation is the confirming call's to report; this call only needs the entries it leaves behind.
-            await runningConfirmation.catch(() => undefined)
-            return await this.reuseConfirmOrInvestigate(request, true)
-        }
+    private isTrusted (entry: MemoryEntry): boolean {
+        return entry.confirmations >= this.options.confirmationsRequired
+    }
 
-        let builtOutcome: InvestigationOutcome
+    private async runBuilderOrForgetEntry (entry: MemoryEntry, request: OutcomeRequest<unknown>): Promise<BuiltOutcome | undefined> {
         try {
-            builtOutcome = buildOutcome(entry.builder, entry.explanation, request)
+            return await runBuilder(entry.builder, entry.explanation, request)
         } catch (error) {
-            if (!(error instanceof CelExpressionError)) {
+            // A tool step stopped by the call's abort says nothing about the entry.
+            request.signal?.throwIfAborted()
+            if (!(error instanceof CelExpressionError || error instanceof ToolStepError)) {
                 throw error
             }
-            return await this.forgetAndInvestigate(entry, error, request)
-        }
-
-        if (waitedForConfirmation || entry.confirmations >= this.options.confirmationsRequired) {
-            return { outcome: builtOutcome, source: 'memory' }
-        }
-        return await this.confirm(entry, builtOutcome, request)
-    }
-
-    private async forgetAndInvestigate (entry: MemoryEntry, builderError: CelExpressionError, request: OutcomeRequest): Promise<SourcedOutcome> {
-        this.logger.warn(`Forgetting a remembered failure whose builder failed: ${builderError.message}`)
-        await this.entries.forget(entry)
-        return await this.investigate(request)
-    }
-
-    private async confirm (entry: MemoryEntry, builtOutcome: InvestigationOutcome, request: OutcomeRequest): Promise<SourcedOutcome> {
-        const confirmation = request.conversationRunner.run(async conversation => await this.confirmInConversation(conversation, entry, builtOutcome, request))
-        this.runningConfirmations.set(entry.id, confirmation)
-        try {
-            return await confirmation
-        } finally {
-            this.runningConfirmations.delete(entry.id)
+            this.logger.warn(`Forgetting a remembered failure whose builder failed: ${error.message}`)
+            await this.entries.forget(entry)
+            return undefined
         }
     }
 
-    private async confirmInConversation (
+    private async confirmInConversation<Result> (
         conversation: LanguageModelConversation,
         entry: MemoryEntry,
-        builtOutcome: InvestigationOutcome,
-        request: OutcomeRequest,
-    ): Promise<SourcedOutcome> {
-        const prompt = `${request.userPrompt}\n\n${buildConfirmationPrompt(entry, builtOutcome)}`
+        built: BuiltOutcome,
+        request: OutcomeRequest<Result>,
+    ): Promise<ResolveAfterConversation<Result>> {
+        const prompt = `${request.userPrompt}\n\n${buildConfirmationPrompt(entry, built)}`
         const verdict = parseConfirmationVerdict(await conversation.send(prompt, confirmationSchema))
         if (verdict.type === 'confirm') {
             await this.entries.recordConfirmation(entry)
-            return { outcome: { ...builtOutcome, explanation: verdict.explanation }, source: 'memoryConfirmation' }
+            const confirmedOutcome = { ...built.outcome, explanation: verdict.explanation }
+            return async () => await this.resolveAndUpdateEntry(entry, { outcome: confirmedOutcome, source: 'memoryConfirmation' }, request)
         }
 
         // Throws CelExpressionError when the adjusted expressions fail their check, which fails this investigation.
-        const adjusted = compileAdjustedExpressions(verdict, entry, request)
-        if (adjusted.matchesCall) {
+        const adjusted = await compileAdjustedExpressions(verdict, entry, request)
+        if (adjusted.acceptsCurrentCall) {
+            // Runs before saving, so an adjusted builder that fails for this call fails the investigation and leaves the entry as it was.
+            const adjustedBuilt = await runBuilder(adjusted.builder, verdict.explanation, request)
             await this.entries.adjust(entry, adjusted, undefined)
-            return { outcome: buildOutcome(adjusted.builder, verdict.explanation, request), source: 'memoryConfirmation' }
+            return async () => await this.resolveAndUpdateEntry(entry, { outcome: adjustedBuilt.outcome, source: 'memoryConfirmation' }, request)
         }
         await this.entries.adjust(entry, adjusted, request.celVariables)
-        return await this.learn(conversation, buildRelearnPrompt(), request)
+        return await this.learnInConversation(conversation, buildRelearnPrompt(), request)
     }
 
-    private async investigate (request: OutcomeRequest): Promise<SourcedOutcome> {
-        const learningPrompt = `${request.userPrompt}\n\n${buildLearningInstructions()}`
-        return await request.conversationRunner.run(async conversation => await this.learn(conversation, learningPrompt, request))
+    private async learnInConversation<Result> (conversation: LanguageModelConversation, userPrompt: string, request: OutcomeRequest<Result>): Promise<ResolveAfterConversation<Result>> {
+        const learned = await investigateAndLearn(conversation, userPrompt, request, this.options.expressionRetries, this.logger)
+        return async () => await this.resolveAndRemember(learned, request)
     }
 
-    private async learn (conversation: LanguageModelConversation, userPrompt: string, request: OutcomeRequest): Promise<SourcedOutcome> {
-        const { outcome, expressions } = await investigateAndLearn(conversation, userPrompt, request, this.options.expressionRetries, this.logger)
-        if (expressions) {
+    private async resolveAndUpdateEntry<Result> (entry: MemoryEntry, sourcedOutcome: SourcedOutcome, request: OutcomeRequest<Result>): Promise<ResolvedOutcome<Result>> {
+        const resolved = await request.resolveOutcome(sourcedOutcome)
+        const { outcome } = sourcedOutcome
+        // Error outcomes are the remembered decision and other payloads were checked before reuse, so only a result tool fails here.
+        if (resolved.type === 'error' && outcome.type === 'resultTool') {
+            this.logger.warn(`Forgetting a remembered failure whose result tool ${outcome.toolName} failed`, resolved.error)
+            await this.entries.forget(entry)
+        } else {
+            await this.entries.recordMatch(entry)
+        }
+        return resolved
+    }
+
+    private async resolveAndRemember<Result> ({ outcome, expressions }: LearnedOutcome, request: OutcomeRequest<Result>): Promise<ResolvedOutcome<Result>> {
+        const resolved = await request.resolveOutcome({ outcome, source: 'investigation' })
+        // A learned outcome whose result tool failed would be forgotten on its first reuse, so it isn't stored.
+        if (expressions && !(resolved.type === 'error' && outcome.type === 'resultTool')) {
             await this.entries.remember(expressions, outcome.explanation, request.celVariables)
         }
-        return { outcome, source: 'investigation' }
+        return resolved
     }
 }

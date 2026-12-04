@@ -1,6 +1,6 @@
 # TryPatch
 
-[`@ssandir/trypatch`](https://github.com/ssandir/trypatch)
+[`@ssandir/trypatch`](https://github.com/ssandir/trypatch) · [Docs](https://trypatch.dev/docs/)
 
 **Production-ready error recovery.** When a method fails, `@trypatch` investigates the error immediately at runtime and returns the value the method should have returned, by running your tools or having the AI build it. Sensitive data stays local. If no correct value can be produced, the method rethrows its original error. Fully customizable behavior.
 

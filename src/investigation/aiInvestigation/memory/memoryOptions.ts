@@ -1,6 +1,6 @@
 import { TrypatchConfigError } from '../../../errors'
 import { InProcessMemoryStore } from './entries'
-import type { InvestigationMemoryOptions, ResolvedMemoryOptions } from './types'
+import type { InvestigationMemoryOptions, MemoryOptionsWithDefaults } from './types'
 
 // The learning investigation plus two agreeing confirmations, so one wrong investigation can't be reused for every matching call.
 const DEFAULT_CONFIRMATIONS_REQUIRED = 3
@@ -33,7 +33,7 @@ export function validateMemoryOptions (options: InvestigationMemoryOptions): voi
     }
 }
 
-export function resolveMemoryOptions (options: InvestigationMemoryOptions): ResolvedMemoryOptions {
+export function fillMemoryOptionDefaults (options: InvestigationMemoryOptions): MemoryOptionsWithDefaults {
     return {
         confirmationsRequired: options.confirmationsRequired ?? DEFAULT_CONFIRMATIONS_REQUIRED,
         expressionRetries: options.expressionRetries ?? DEFAULT_EXPRESSION_RETRIES,

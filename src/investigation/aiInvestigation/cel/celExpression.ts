@@ -1,10 +1,10 @@
 import { Environment, type ParseResult } from '@marcbachmann/cel-js'
 import { CelExpressionError } from './CelExpressionError'
-import type { CelCallVariables, CompiledCelExpression } from './types'
+import type { CelBuilderVariables, CelCallVariables, CompiledCelExpression } from './types'
 
 // Mixed-type map literals let a builder write an outcome object. Optional types (`.?`) stay off since the library
 // marks them experimental; `has()` covers missing fields.
-const environment = new Environment({
+const matcherEnvironment = new Environment({
     homogeneousAggregateLiterals: false,
     limits: {
         maxAstNodes: 500,
@@ -19,12 +19,17 @@ const environment = new Environment({
     .registerVariable('methodName', 'string')
     .registerVariable('methodMetadata', 'map')
     .registerVariable('timing', 'map')
+    // Servers often send JSON as text, e.g. an HTTP error's body or an MCP tool's text content.
+    .registerFunction('parseJson(string): dyn', (text: string): unknown => JSON.parse(text))
+
+// Matchers run against every entry on every failure, so only builders see the results of the steps they ran.
+const builderEnvironment = matcherEnvironment.clone().registerVariable('steps', 'map')
 
 function messageFromThrownValue (thrown: unknown): string {
     return thrown instanceof Error ? thrown.message : String(thrown)
 }
 
-function parseOrThrowCelError (source: string): ParseResult {
+function parseOrThrowCelError (environment: Environment, source: string): ParseResult {
     try {
         return environment.parse(source)
     } catch (error) {
@@ -32,8 +37,12 @@ function parseOrThrowCelError (source: string): ParseResult {
     }
 }
 
-function compileEvaluator (source: string, allowedTypes: readonly string[] | undefined): (variables: CelCallVariables) => unknown {
-    const parsed = parseOrThrowCelError(source)
+function compileEvaluator<Variables extends CelCallVariables> (
+    environment: Environment,
+    source: string,
+    allowedTypes: readonly string[] | undefined,
+): (variables: Variables) => unknown {
+    const parsed = parseOrThrowCelError(environment, source)
     const checked = parsed.check()
     if (!checked.valid) {
         throw new CelExpressionError(`Invalid CEL expression: ${messageFromThrownValue(checked.error)}`, { cause: checked.error })
@@ -73,7 +82,7 @@ function convertBigIntsToNumbers (value: unknown): unknown {
 
 /** Parses and type-checks a matcher once; throws {@link CelExpressionError} unless it can return a `bool`. */
 export function compileCelMatcher (source: string): CompiledCelExpression<boolean> {
-    const run = compileEvaluator(source, ['bool', 'dyn'])
+    const run = compileEvaluator<CelCallVariables>(matcherEnvironment, source, ['bool', 'dyn'])
     return {
         source,
         evaluate: (variables) => {
@@ -86,9 +95,9 @@ export function compileCelMatcher (source: string): CompiledCelExpression<boolea
     }
 }
 
-/** Parses and type-checks an outcome builder once; its result is plain data, with integers as numbers. */
-export function compileCelBuilder (source: string): CompiledCelExpression<unknown> {
-    const run = compileEvaluator(source, undefined)
+/** Parses and type-checks a builder expression once; it can read `steps`, and its result is plain data, with integers as numbers. */
+export function compileCelBuilder (source: string): CompiledCelExpression<unknown, CelBuilderVariables> {
+    const run = compileEvaluator<CelBuilderVariables>(builderEnvironment, source, undefined)
     return {
         source,
         evaluate: variables => convertBigIntsToNumbers(run(variables)),

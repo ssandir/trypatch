@@ -7,6 +7,17 @@ export type InvestigationLimiterOptions = {
     maxConcurrent?: number
     /** Most tasks started in any 60-second window. */
     maxPerMinute?: number
+    /**
+     * Whether a task waits for a free slot once a limit is reached, rather than being skipped at once. Set `false` where
+     * a caller waits on the decorated method and its original error, right away, beats a recovered value later.
+     * @defaultValue `true`
+     */
+    waitForFreeSlot?: boolean
+    /**
+     * With {@link waitForFreeSlot}, how long a task may wait for a slot before it's skipped.
+     * @defaultValue no limit
+     */
+    maxWaitMs?: number
 }
 
 /**
@@ -16,8 +27,8 @@ export type InvestigationLimiterOptions = {
  */
 export type InvestigationLimiterLike = {
     /**
-     * Runs `task` and returns its result, or rejects with {@link TrypatchLimitedError} without running it when the limit
-     * is reached. For an investigation, `task` is the provider call, and that rejection skips the investigation.
+     * Runs `task`, the provider call, and returns its result, or rejects with {@link TrypatchLimitedError} without running
+     * it to skip the investigation. A limiter that waits for a slot should stop once `signal` aborts and reject with its reason.
      */
-    run: <Result>(task: () => Promise<Result>) => Promise<Result>
+    run: <Result>(task: () => Promise<Result>, signal?: AbortSignal) => Promise<Result>
 }

@@ -4,7 +4,7 @@
 
 ## What it tests
 
-Three scenarios, against Claude, using the packed `@ssandir/trypatch` tarball exactly as a consumer would install it.
+Two scenarios, against Claude, using the packed `@ssandir/trypatch` tarball exactly as a consumer would install it.
 
 ### Changed response format (`claude.e2e.ts`)
 
@@ -14,15 +14,13 @@ A `ShippingQuoteClient.getQuote(order)` method calls a carrier API and parses th
 
 On the way, three fake secrets have to be redacted before they reach Anthropic: the carrier API key in the request URL (listed in `redactConfig.terms`), and, caught only by flare-redact's default detectors, the customer's email in the order and the bearer access token in the thrown `CarrierError`'s request headers. That error wraps the `ZodError` as its `cause`, so the test also checks the error's properties and cause reach the prompt.
 
-### Transient failure with `Retry-After` (`claude-retry-after.e2e.ts`)
+### Transient failure with `Retry-After`, remembered (`claude-memory.e2e.ts`)
 
-The carrier stub is throttled: quote requests answer `503` with a `Retry-After: 15` header until 15 seconds have passed, and a retry before then gets `503` again. The thrown `CarrierError` carries the response, headers included, so the model sees `retry-after` in the prompt.
+The carrier stub is throttled before each of three orders: quote requests answer `503` with a `Retry-After` header (5, 5, then 8 seconds) until that time has passed, and a retry before then gets `503` again. The thrown `CarrierError` carries the response, headers included, so the model sees `retry-after` in the prompt.
 
-The model has no investigation tools of its own, only the built-in `trypatch_builtin_wait` that trypatch adds by default, and one result tool, `retryQuoteRequest`, that replays the failed request. `allowDirectResultCreation` is off, so the only way to a `Quote` is to wait out `Retry-After` and then pick the retry. A served quote proves the wait was long enough; whether the model waited exactly once and for the full `Retry-After` goes under `soft`.
+The model has no investigation tools of its own, only the built-in `trypatch_builtin_wait` that trypatch adds by default, and one result tool, `retryQuoteRequest`, that replays the failed request. `allowDirectResultCreation` is off, so the only way to a `Quote` is to wait out `Retry-After` and then pick the retry.
 
-### Memory over repeated failures (`claude-memory.e2e.ts`)
-
-The same format change as the first scenario, hit by three remote orders with different weights and destinations, so each gets a different quote. The `CarrierError` here carries the response body, like most HTTP client errors, so the served `eta_range` is part of the call's data. With `memory.confirmationsRequired: 2`, the first failure is investigated and the model writes a matcher and builder; the second gets a confirmation turn; the third gets its quote from the builder with no provider request. The test checks each quote against what the carrier served, the outcome sources (`investigation`, `memoryConfirmation`, `memory`) and the provider request count per call.
+With `memory.confirmationsRequired: 2`, the first failure is investigated and the model writes a matcher and a builder whose step calls the wait tool before the retry; the second gets a confirmation turn after the builder's wait ran; the third is retried from memory with no provider request. A served quote proves each retry waited long enough, and the third `Retry-After` is longer than the first, so a builder that copied the first wait instead of reading the header fails. The test checks each quote against what the carrier served, the outcome sources (`investigation`, `memoryConfirmation`, `memory`) and the provider request count per call; whether the builder calls the wait tool and reads the header, and the wait and retry counts, go under `soft`.
 
 ## Running
 
@@ -34,7 +32,7 @@ echo 'ANTHROPIC_API_KEY=sk-ant-...' > .env
 npm test
 ```
 
-`npm test` builds the library, packs it, reinstalls the tarball here, type-checks, and runs the tests. Each run costs three investigations' worth of tokens plus one short confirmation turn (a few requests each, since the model calls tools). The retry scenario also spends at least 15 seconds waiting. The run fails if the key is missing.
+`npm test` builds the library, packs it, reinstalls the tarball here, type-checks, and runs the tests. Each run costs two investigations' worth of tokens plus one confirmation turn (a few requests each, since the model calls tools). The memory scenario also spends at least 18 seconds waiting. The run fails if the key is missing.
 
 To run a single test:
 
@@ -42,10 +40,7 @@ To run a single test:
 # Changed response format (claude.e2e.ts)
 npm test -- claude
 
-# Transient failure with Retry-After (claude-retry-after.e2e.ts)
-npm test -- claude-retry-after
-
-# Memory over repeated failures (claude-memory.e2e.ts)
+# Transient failure with Retry-After, remembered (claude-memory.e2e.ts)
 npm test -- claude-memory
 ```
 
@@ -57,7 +52,7 @@ The key comes from the `ANTHROPIC_API_KEY` secret of the `e2e` GitHub environmen
 
 ## Reading the output
 
-Every run writes `output/claude-<timestamp>.json` and `output/claude-retry-after-<timestamp>.json`, even when a test fails. The first has these fields:
+Every run writes `output/claude-<timestamp>.json` and `output/claude-memory-<timestamp>.json`, even when a test fails. The first has these fields:
 
 | Field | What it is |
 | --- | --- |
@@ -70,6 +65,6 @@ Every run writes `output/claude-<timestamp>.json` and `output/claude-retry-after
 | `logs` | Everything trypatch logged |
 | `soft` | Checks that are recorded but don't fail the test |
 
-The retry report has `outcome`, `investigationEnds`, `exchanges`, `logs` and `soft` as well, plus `waitCalls` (each `trypatch_builtin_wait` call the model made), `retryCalls` and `apmLog` (every carrier response, so the 503 and the successful retry can be compared by time).
+The memory report has `investigationEnds`, `exchanges`, `logs` and `soft` as well, plus `results` (per order: its `Retry-After`, the quote or error, provider requests, duration and the quote the carrier served), `sources`, `waitCalls` (each `trypatch_builtin_wait` call the model made in the first investigation), `retryCalls` and `apmLog` (every carrier response, so the 503s and the successful retries can be compared by time).
 
 The first test also prints the system prompt, the first user message, the returned quote and the explanation.
