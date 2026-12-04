@@ -72,7 +72,7 @@ export type LearnedExpressions = FromSchema<typeof learnedExpressionsSchema>
 
 /**
  * Adds the `memory` property a learning turn answers with next to its outcome: CEL expressions, or `null` when this
- * failure shouldn't be reused (it depends on time, external state or chance).
+ * failure shouldn't be reused (no builder can produce the right outcome for later calls).
  */
 export function withLearnedExpressions (outcomeSchema: OutcomeSchema) {
     return {
