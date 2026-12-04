@@ -8,6 +8,7 @@ import { buildInvestigationContext } from '../../investigationContext'
 import { createLanguageModel } from '../providers/languageModel/createLanguageModel'
 import { runAiInvestigation } from '../runAiInvestigation'
 import { defineTool } from '../tools'
+import type { InvestigationLimiterLike } from '../limiter'
 import { TEST_CEL_EXPRESSION_TOOL_NAME } from '../tools/builtin'
 import { InvestigationMemory } from './investigationMemory'
 import type { InvestigationMemoryOptions } from './types'
@@ -49,7 +50,7 @@ describe('InvestigationMemory', () => {
         memory: InvestigationMemory,
         status: number,
         args: unknown[],
-        outcomeOptions: Pick<AiInvestigationOptions<typeof priceSchema, unknown>, 'resultTools' | 'customErrors'> = {},
+        extraOptions: Pick<AiInvestigationOptions<typeof priceSchema, unknown>, 'resultTools' | 'customErrors' | 'limiter'> = {},
         signal?: AbortSignal,
     ): Promise<unknown> {
         const ctx = buildInvestigationContext(new HttpError(status), mockMethodDescriptor('getQuote'), undefined, args, mockCallTiming())
@@ -57,7 +58,7 @@ describe('InvestigationMemory', () => {
             investigationProvider: { provider: 'openai', apiKey: 'test-key' },
             resultSchema: priceSchema,
             onAiInvestigationEnd,
-            ...outcomeOptions,
+            ...extraOptions,
         }, undefined, signal, memory)
     }
 
@@ -155,16 +156,69 @@ describe('InvestigationMemory', () => {
         expect(sources()).toEqual(['investigation', 'memoryConfirmation'])
     })
 
-    it('should let calls matching an entry under confirmation wait for it instead of asking again', async () => {
-        const model = useTurns(learningTurn(6, rateLimitMemory), textTurn({ verdict: { type: 'confirm', explanation: 'Same rate limit' } }))
-        const memory = createMemory(2)
+    describe('when a call that waited for its limiter slot finds what another call remembered meanwhile', () => {
+        // Holds the first call at the limiter, as if another task had the slot, while a second call learns the failure.
+        async function callWaitingWhileAnotherLearns (memory: InvestigationMemory, waitingCallArgs: unknown[]): Promise<{ waitingCall: Promise<unknown>, limiterRuns: number }> {
+            let reportFirstCallWaiting = (): void => undefined
+            const firstCallWaiting = new Promise<void>(resolve => {
+                reportFirstCallWaiting = resolve
+            })
+            let freeHeldSlot = (): void => undefined
+            const heldSlotFree = new Promise<void>(resolve => {
+                freeHeldSlot = resolve
+            })
+            let limiterRuns = 0
+            const limiter: InvestigationLimiterLike = {
+                run: async (task) => {
+                    limiterRuns++
+                    if (limiterRuns === 1) {
+                        reportFirstCallWaiting()
+                        await heldSlotFree
+                    }
+                    return await task()
+                },
+            }
 
-        await callFailingWith(memory, 429, [{ qty: 3 }])
-        const results = await Promise.all([callFailingWith(memory, 429, [{ qty: 5 }]), callFailingWith(memory, 429, [{ qty: 7 }])])
+            const waitingCall = callFailingWith(memory, 429, waitingCallArgs, { limiter })
+            await firstCallWaiting
+            await expect(callFailingWith(memory, 429, [{ qty: 3 }], { limiter })).resolves.toEqual({ price: 6 })
+            freeHeldSlot()
+            await waitingCall.catch(() => undefined)
+            return { waitingCall, limiterRuns }
+        }
 
-        expect(results).toEqual([{ price: 10 }, { price: 14 }])
-        expect(model.doGenerateCalls).toHaveLength(2)
-        expect(sources()).toEqual(['investigation', 'memoryConfirmation', 'memory'])
+        it('should reuse a trusted entry', async () => {
+            const model = useTurns(learningTurn(6, rateLimitMemory))
+
+            const { waitingCall } = await callWaitingWhileAnotherLearns(createMemory(1), [{ qty: 5 }])
+
+            await expect(waitingCall).resolves.toEqual({ price: 10 })
+            expect(model.doGenerateCalls).toHaveLength(1)
+            expect(sources()).toEqual(['investigation', 'memory'])
+        })
+
+        it('should confirm an untrusted entry in the slot it already holds', async () => {
+            const model = useTurns(learningTurn(6, rateLimitMemory), textTurn({ verdict: { type: 'confirm', explanation: 'Same rate limit' } }))
+
+            const { waitingCall, limiterRuns } = await callWaitingWhileAnotherLearns(createMemory(2), [{ qty: 5 }])
+
+            await expect(waitingCall).resolves.toEqual({ price: 10 })
+            expect(model.doGenerateCalls).toHaveLength(2)
+            expect(limiterRuns).toBe(2)
+            expect(sources()).toEqual(['investigation', 'memoryConfirmation'])
+        })
+
+        it('should forget an entry whose builder fails and learn in the slot it already holds', async () => {
+            const model = useTurns(learningTurn(6, rateLimitMemory), learningTurn(0, null))
+
+            const { waitingCall, limiterRuns } = await callWaitingWhileAnotherLearns(createMemory(1), [{}])
+
+            await expect(waitingCall).resolves.toEqual({ price: 0 })
+            expect(model.doGenerateCalls).toHaveLength(2)
+            expect(limiterRuns).toBe(2)
+            expect(warn).toHaveBeenCalledWith(expect.stringContaining('[ssandir/trypatch] Forgetting a remembered failure whose builder failed'))
+            expect(sources()).toEqual(['investigation', 'investigation'])
+        })
     })
 
     it('should give the model one retry when its expressions fail their check', async () => {
@@ -313,21 +367,5 @@ describe('InvestigationMemory', () => {
 
         expect(model.doGenerateCalls).toHaveLength(1)
         expect(sources()).toEqual(['investigation', 'memory'])
-    })
-
-    it('should let calls waiting on a confirmation investigate once its result tool fails', async () => {
-        const model = useTurns(fetchPriceLearningTurn(), textTurn({ verdict: { type: 'confirm', explanation: 'Same moved page' } }), learningTurn(0, null))
-        const memory = createMemory(2)
-        const resultTools = [fetchPriceTool(() => ({ price: 6 }), throwLayoutChanged)]
-
-        await callFailingWith(memory, 429, [{ qty: 3 }], { resultTools })
-        const [confirming, waiting] = await Promise.allSettled([
-            callFailingWith(memory, 429, [{ qty: 3 }], { resultTools }),
-            callFailingWith(memory, 429, [{ qty: 3 }], { resultTools }),
-        ])
-
-        expect(confirming).toMatchObject({ status: 'rejected', reason: new Error('layout changed') })
-        expect(waiting).toEqual({ status: 'fulfilled', value: { price: 0 } })
-        expect(model.doGenerateCalls).toHaveLength(3)
     })
 })
