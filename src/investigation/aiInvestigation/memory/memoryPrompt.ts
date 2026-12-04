@@ -2,6 +2,7 @@ import type { CelCallVariables } from '../cel'
 import { formatForLLM } from '../prompt/formatForLLM'
 import { TEST_CEL_EXPRESSION_TOOL_NAME } from '../tools/builtin'
 import type { MemoryEntry } from './entries'
+import type { BuiltOutcome } from './types'
 
 const CEL_GUIDE = [
     'Memory expressions are CEL (cel.dev) over these variables:',
@@ -33,12 +34,13 @@ export function buildLearningInstructions (): string {
 }
 
 /** Appended to the investigation prompt when a remembered entry matched this call but isn't trusted yet. */
-export function buildConfirmationPrompt (entry: MemoryEntry, builtOutcome: unknown): string {
+export function buildConfirmationPrompt (entry: MemoryEntry, built: BuiltOutcome): string {
     return [
         'A remembered matcher accepted this call. Decide whether its builder\'s outcome is correct for it, instead of investigating from scratch.',
         `Matcher: ${entry.matcher.source}`,
-        `Builder: ${entry.builder.source}`,
-        `Builder outcome for this call:\n${formatForLLM(builtOutcome)}`,
+        `Builder:\n${formatForLLM(entry.builder.source)}`,
+        ...entry.builder.steps.length > 0 ? [`Step results for this call:\n${formatForLLM(built.stepResults)}`] : [],
+        `Builder outcome for this call:\n${formatForLLM(built.outcome)}`,
         `First remembered call, for which the builder is correct:\n${formatCall(entry.firstCall)}`,
         ...entry.nonMatchingCalls.length > 0 ? [`Calls the matcher must not match, numbered:\n${entry.nonMatchingCalls.map((nonMatchingCall, index) => `${index + 1}. ${formatCall(nonMatchingCall)}`).join('\n')}`] : [],
         'Answer `confirm` if the builder outcome is correct. Otherwise answer `adjust`: a new matcher that rejects this call if it fails differently, a new builder that produces its correct outcome if it fails the same way, or both; set the one you keep to `null`.',

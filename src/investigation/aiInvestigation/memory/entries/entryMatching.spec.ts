@@ -1,4 +1,6 @@
-import { compileCelBuilder, compileCelMatcher, type CelCallVariables } from '../../cel'
+import { compileCelMatcher, type CelCallVariables } from '../../cel'
+import { builderWithoutSteps } from '../../../../test/memoryBuilder'
+import { compileBuilder } from '../builder'
 import { findMatchingEntry } from './entryMatching'
 import type { MemoryEntry } from './types'
 
@@ -15,7 +17,7 @@ describe('findMatchingEntry', () => {
         return {
             id,
             matcher: compileCelMatcher(matcher),
-            builder: compileCelBuilder('{"type": "cannotDetermine", "reason": "rate limited"}'),
+            builder: compileBuilder(builderWithoutSteps('{"type": "cannotDetermine", "reason": "rate limited"}')),
             confirmations: 1,
             explanation: 'Rate limited',
             firstCall: call,

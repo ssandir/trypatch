@@ -1,17 +1,69 @@
 import type { FromSchema, JSONSchema } from 'json-schema-to-ts'
-import { parseWithSchema } from '../../../schema/utils'
+import { createJsonSchemaValidator, parseWithSchema } from '../../../schema/utils'
 import type { OutcomeSchema } from '../outcomeSchema'
 
 const explanationProperty = {
     explanation: { type: 'string', description: 'Why this verdict fits the current call.' },
 } as const satisfies Record<string, JSONSchema>
 
+const stepNameProperty = {
+    name: { type: 'string', description: 'Identifier later expressions read the step\'s result by, as `steps.<name>`.' },
+} as const satisfies Record<string, JSONSchema>
+
+const expressionStepSchema = {
+    type: 'object',
+    description: 'Computes a value with CEL.',
+    properties: {
+        type: { enum: ['expression'] },
+        ...stepNameProperty,
+        expression: { type: 'string', description: 'CEL expression over the call and earlier `steps`.' },
+    },
+    required: ['type', 'name', 'expression'],
+    additionalProperties: false,
+} as const satisfies JSONSchema
+export type ExpressionStepSource = FromSchema<typeof expressionStepSchema>
+
+const toolCallStepSchema = {
+    type: 'object',
+    description: 'Calls an investigation tool; its result is the step\'s result.',
+    properties: {
+        type: { enum: ['toolCall'] },
+        ...stepNameProperty,
+        toolName: { type: 'string' },
+        inputExpression: { type: 'string', description: 'CEL expression over the call and earlier `steps` that evaluates to the tool\'s input map.' },
+    },
+    required: ['type', 'name', 'toolName', 'inputExpression'],
+    additionalProperties: false,
+} as const satisfies JSONSchema
+export type ToolCallStepSource = FromSchema<typeof toolCallStepSchema>
+
+const builderSchema = {
+    type: 'object',
+    description: 'Steps that run in order for a call the matcher accepts, then the expression that builds its outcome.',
+    properties: {
+        steps: { type: 'array', items: { anyOf: [expressionStepSchema, toolCallStepSchema] } },
+        outcomeExpression: { type: 'string', description: 'CEL expression over the call and `steps` that evaluates to the outcome, without its explanation.' },
+    },
+    required: ['steps', 'outcomeExpression'],
+    additionalProperties: false,
+} as const satisfies JSONSchema
+export type BuilderSource = FromSchema<typeof builderSchema>
+
+const validateBuilderSource = createJsonSchemaValidator(builderSchema, 'builder')
+
+/** Validates a builder read back from a store; throws when it doesn't fit {@link builderSchema}. */
+export function parseBuilderSource (value: unknown): BuilderSource {
+    validateBuilderSource(value)
+    // Ajv checked the value against the schema the type is derived from.
+    return value as BuilderSource
+}
+
 const learnedExpressionsSchema = {
     type: 'object',
-    description: 'CEL expressions that let later calls failing the same way get this outcome without an investigation.',
+    description: 'A matcher and builder that let later calls failing the same way get this outcome without an investigation.',
     properties: {
         matcher: { type: 'string', description: 'CEL bool expression that is true for calls failing the same way as this one, and false otherwise.' },
-        builder: { type: 'string', description: 'CEL expression that evaluates to this outcome, without its explanation, for any call the matcher accepts.' },
+        builder: { ...builderSchema, description: 'Builds this outcome for any call the matcher accepts.' },
     },
     required: ['matcher', 'builder'],
     additionalProperties: false,
@@ -75,7 +127,7 @@ export const confirmationSchema = {
                         },
                         builder: {
                             anyOf: [
-                                { type: 'string', description: 'Replacement builder: keeps the first remembered call\'s outcome, and builds this call\'s correct outcome when the matcher still accepts this call.' },
+                                { ...builderSchema, description: 'Replacement builder: keeps the first remembered call\'s outcome, and builds this call\'s correct outcome when the matcher still accepts this call.' },
                                 { type: 'null', description: 'Keep the builder.' },
                             ],
                         },

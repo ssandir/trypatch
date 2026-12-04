@@ -1,15 +1,16 @@
 import type { Logger } from '../../../logger'
 import type { ResolvedOutcome } from '../../../types'
 import { CelExpressionError } from '../cel'
-import type { InvestigationOutcome, SourcedOutcome } from '../outcomeSchema'
+import type { SourcedOutcome } from '../outcomeSchema'
 import type { LanguageModelConversation } from '../providers/languageModel/conversation'
+import { runBuilder, ToolStepError } from './builder'
 import { MemoryEntries, type MemoryEntry } from './entries'
-import { buildOutcome, compileAdjustedExpressions } from './expressionChecks'
+import { compileAdjustedExpressions } from './expressionChecks'
 import { investigateAndLearn } from './learnEntry'
 import { buildConfirmationPrompt, buildLearningInstructions, buildRelearnPrompt } from './memoryPrompt'
 import { confirmationSchema, parseConfirmationVerdict } from './memorySchema'
 import { fillMemoryOptionDefaults } from './memoryOptions'
-import type { InvestigationMemoryOptions, LearnedOutcome, OutcomeRequest, MemoryOptionsWithDefaults } from './types'
+import type { BuiltOutcome, InvestigationMemoryOptions, LearnedOutcome, OutcomeRequest, MemoryOptionsWithDefaults } from './types'
 
 // What's left once the conversation closes: apply the outcome, then update memory.
 type ResolveAfterConversation<Result> = () => Promise<ResolvedOutcome<Result>>
@@ -32,9 +33,9 @@ export class InvestigationMemory {
         // A trusted entry needs no provider turn, so it skips the conversation.
         const entry = await this.entries.find(request.celVariables)
         if (entry && this.isTrusted(entry)) {
-            const trustedOutcome = await this.buildOutcomeOrForgetEntry(entry, request)
-            if (trustedOutcome) {
-                return await this.resolveOrForget(entry, { outcome: trustedOutcome, source: 'memory' }, request)
+            const trustedBuilt = await this.runBuilderOrForgetEntry(entry, request)
+            if (trustedBuilt) {
+                return await this.resolveOrForget(entry, { outcome: trustedBuilt.outcome, source: 'memory' }, request)
             }
         }
 
@@ -46,12 +47,13 @@ export class InvestigationMemory {
     private async decideInConversation<Result> (conversation: LanguageModelConversation, request: OutcomeRequest<Result>): Promise<ResolveAfterConversation<Result>> {
         const entry = await this.entries.find(request.celVariables)
         if (entry) {
-            const builtOutcome = await this.buildOutcomeOrForgetEntry(entry, request)
-            if (builtOutcome && this.isTrusted(entry)) {
-                return async () => await this.resolveOrForget(entry, { outcome: builtOutcome, source: 'memory' }, request)
+            // Tool steps hold the conversation's limiter slot here, since a confirmation turn shows the model their outcome.
+            const built = await this.runBuilderOrForgetEntry(entry, request)
+            if (built && this.isTrusted(entry)) {
+                return async () => await this.resolveOrForget(entry, { outcome: built.outcome, source: 'memory' }, request)
             }
-            if (builtOutcome) {
-                return await this.confirmInConversation(conversation, entry, builtOutcome, request)
+            if (built) {
+                return await this.confirmInConversation(conversation, entry, built, request)
             }
         }
         return await this.learnInConversation(conversation, `${request.userPrompt}\n\n${buildLearningInstructions()}`, request)
@@ -61,11 +63,13 @@ export class InvestigationMemory {
         return entry.confirmations >= this.options.confirmationsRequired
     }
 
-    private async buildOutcomeOrForgetEntry (entry: MemoryEntry, request: OutcomeRequest<unknown>): Promise<InvestigationOutcome | undefined> {
+    private async runBuilderOrForgetEntry (entry: MemoryEntry, request: OutcomeRequest<unknown>): Promise<BuiltOutcome | undefined> {
         try {
-            return buildOutcome(entry.builder, entry.explanation, request)
+            return await runBuilder(entry.builder, entry.explanation, request)
         } catch (error) {
-            if (!(error instanceof CelExpressionError)) {
+            // A tool step stopped by the call's abort says nothing about the entry.
+            request.signal?.throwIfAborted()
+            if (!(error instanceof CelExpressionError || error instanceof ToolStepError)) {
                 throw error
             }
             this.logger.warn(`Forgetting a remembered failure whose builder failed: ${error.message}`)
@@ -77,23 +81,24 @@ export class InvestigationMemory {
     private async confirmInConversation<Result> (
         conversation: LanguageModelConversation,
         entry: MemoryEntry,
-        builtOutcome: InvestigationOutcome,
+        built: BuiltOutcome,
         request: OutcomeRequest<Result>,
     ): Promise<ResolveAfterConversation<Result>> {
-        const prompt = `${request.userPrompt}\n\n${buildConfirmationPrompt(entry, builtOutcome)}`
+        const prompt = `${request.userPrompt}\n\n${buildConfirmationPrompt(entry, built)}`
         const verdict = parseConfirmationVerdict(await conversation.send(prompt, confirmationSchema))
         if (verdict.type === 'confirm') {
             await this.entries.recordConfirmation(entry)
-            const confirmedOutcome = { ...builtOutcome, explanation: verdict.explanation }
+            const confirmedOutcome = { ...built.outcome, explanation: verdict.explanation }
             return async () => await this.resolveOrForget(entry, { outcome: confirmedOutcome, source: 'memoryConfirmation' }, request)
         }
 
         // Throws CelExpressionError when the adjusted expressions fail their check, which fails this investigation.
-        const adjusted = compileAdjustedExpressions(verdict, entry, request)
+        const adjusted = await compileAdjustedExpressions(verdict, entry, request)
         if (adjusted.acceptsCurrentCall) {
+            // Runs before saving, so an adjusted builder that fails for this call fails the investigation and leaves the entry as it was.
+            const adjustedBuilt = await runBuilder(adjusted.builder, verdict.explanation, request)
             await this.entries.adjust(entry, adjusted, undefined)
-            const adjustedOutcome = buildOutcome(adjusted.builder, verdict.explanation, request)
-            return async () => await this.resolveOrForget(entry, { outcome: adjustedOutcome, source: 'memoryConfirmation' }, request)
+            return async () => await this.resolveOrForget(entry, { outcome: adjustedBuilt.outcome, source: 'memoryConfirmation' }, request)
         }
         await this.entries.adjust(entry, adjusted, request.celVariables)
         return await this.learnInConversation(conversation, buildRelearnPrompt(), request)

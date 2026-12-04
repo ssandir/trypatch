@@ -1,5 +1,7 @@
 import { Logger } from '../../../../logger'
-import { compileCelBuilder, compileCelMatcher, type CelCallVariables } from '../../cel'
+import { compileCelMatcher, type CelCallVariables } from '../../cel'
+import { builderWithoutSteps } from '../../../../test/memoryBuilder'
+import { compileBuilder } from '../builder'
 import { MemoryEntries } from './memoryEntries'
 import { InProcessMemoryStore } from './memoryStore'
 import { CompiledExpressionCache, parseStoredEntries } from './storedEntries'
@@ -22,7 +24,10 @@ describe('MemoryEntries', () => {
     }
     const expressions = {
         matcher: compileCelMatcher('error.status >= 400'),
-        builder: compileCelBuilder('{"type": "result", "result": {"price": args[0].qty * 2.0}}'),
+        builder: compileBuilder({
+            steps: [{ type: 'toolCall', name: 'discount', toolName: 'lookup_discount', inputExpression: '{"qty": args[0].qty}' }],
+            outcomeExpression: '{"type": "result", "result": {"price": args[0].qty * 2.0 - steps.discount.percent}}',
+        }),
     }
 
     async function storedEntries (store: InProcessMemoryStore): Promise<MemoryEntry[]> {
@@ -50,6 +55,7 @@ describe('MemoryEntries', () => {
 
         expect(entry).toMatchObject({ confirmations: 1, explanation: 'Rate limited', firstCall: callWithStatus(429), nonMatchingCalls: [] })
         expect(entry.matcher.source).toBe('error.status >= 400')
+        expect(entry.builder.source).toEqual(expressions.builder.source)
         expect((await entries.find(callWithStatus(503)))?.id).toBe(entry.id)
     })
 
@@ -63,7 +69,7 @@ describe('MemoryEntries', () => {
 
     it('should start the count over on an adjustment, keeping a call the old matcher wrongly accepted', async () => {
         const { entries, store, entry } = await rememberedEntry()
-        const adjusted = { matcher: compileCelMatcher('error.status == 429'), builder: compileCelBuilder('{"type": "result", "result": {"price": 1.0}}') }
+        const adjusted = { matcher: compileCelMatcher('error.status == 429'), builder: compileBuilder(builderWithoutSteps('{"type": "result", "result": {"price": 1.0}}')) }
         await entries.recordConfirmation(entry)
         await entries.adjust(entry, adjusted, undefined)
         const [stillMatchingCall] = await storedEntries(store)
@@ -71,7 +77,7 @@ describe('MemoryEntries', () => {
         const [withNonMatchingCall] = await storedEntries(store)
 
         expect(stillMatchingCall).toMatchObject({ confirmations: 1, nonMatchingCalls: [] })
-        expect(stillMatchingCall?.builder.source).toBe(adjusted.builder.source)
+        expect(stillMatchingCall?.builder.source).toEqual(adjusted.builder.source)
         expect(withNonMatchingCall).toMatchObject({ confirmations: 1, nonMatchingCalls: [callWithStatus(404)] })
     })
 

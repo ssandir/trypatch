@@ -86,6 +86,8 @@ export async function runAiInvestigation<S extends Schema, C> (
                 outcomeEnvelopeSchema,
                 payloadSchemas: { resultSchema, customErrors, resultTools },
                 conversationRunner,
+                toolset,
+                signal,
                 resolveOutcome: async sourcedOutcome => await resolveOutcome(sourcedOutcome, outcomeApplicationContext),
             })
             : await resolveOutcome(await investigateInOneTurn(conversationRunner, prompts.userPrompt, outcomeSchema, outcomeEnvelopeSchema), outcomeApplicationContext)

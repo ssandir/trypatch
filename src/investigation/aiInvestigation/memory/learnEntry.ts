@@ -35,7 +35,7 @@ async function compileOrRetry (
         return undefined
     }
     try {
-        return compileLearnedExpressions(expressions, outcome, request)
+        return await compileLearnedExpressions(expressions, outcome, request)
     } catch (error) {
         if (!(error instanceof CelExpressionError)) {
             throw error

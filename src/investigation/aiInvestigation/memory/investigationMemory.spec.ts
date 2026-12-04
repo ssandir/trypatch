@@ -11,7 +11,9 @@ import { defineTool } from '../tools'
 import type { InvestigationLimiterLike } from '../limiter'
 import { TEST_CEL_EXPRESSION_TOOL_NAME } from '../tools/builtin'
 import { InvestigationMemory } from './investigationMemory'
+import type { LearnedExpressions } from './memorySchema'
 import type { InvestigationMemoryOptions } from './types'
+import { builderWithoutSteps } from '../../../test/memoryBuilder'
 
 jest.mock('../providers/languageModel/createLanguageModel')
 
@@ -23,7 +25,7 @@ class HttpError extends Error {
 
 describe('InvestigationMemory', () => {
     const priceSchema = z.object({ price: z.number() })
-    const priceBuilder = '{"type": "result", "result": {"price": args[0].qty * 2.0}}'
+    const priceBuilder = builderWithoutSteps('{"type": "result", "result": {"price": args[0].qty * 2.0}}')
     const rateLimitMemory = { matcher: 'error.status == 429', builder: priceBuilder }
     const warn = jest.fn()
     const onAiInvestigationEnd = jest.fn<undefined, [unknown, ResolvedOutcome]>()
@@ -32,7 +34,7 @@ describe('InvestigationMemory', () => {
         return mockTurn([{ type: 'text', text: JSON.stringify(response) }])
     }
 
-    function learningTurn (price: number, memory: { matcher: string, builder: string } | null): MockGenerateResult {
+    function learningTurn (price: number, memory: LearnedExpressions | null): MockGenerateResult {
         return textTurn({ outcome: { type: 'result', explanation: 'Rate limited, so the list price applies', result: { price } }, memory })
     }
 
@@ -50,7 +52,7 @@ describe('InvestigationMemory', () => {
         memory: InvestigationMemory,
         status: number,
         args: unknown[],
-        extraOptions: Pick<AiInvestigationOptions<typeof priceSchema, unknown>, 'resultTools' | 'customErrors' | 'limiter'> = {},
+        extraOptions: Pick<AiInvestigationOptions<typeof priceSchema, unknown>, 'resultTools' | 'customErrors' | 'limiter' | 'investigationTools'> = {},
         signal?: AbortSignal,
     ): Promise<unknown> {
         const ctx = buildInvestigationContext(new HttpError(status), mockMethodDescriptor('getQuote'), undefined, args, mockCallTiming())
@@ -65,7 +67,7 @@ describe('InvestigationMemory', () => {
     function fetchPriceLearningTurn (): MockGenerateResult {
         return textTurn({
             outcome: { type: 'resultTool', explanation: 'The page moved, so fetch the new one', toolName: 'fetch_price', input: {} },
-            memory: { matcher: 'error.status == 429', builder: '{"type": "resultTool", "toolName": "fetch_price", "input": {}}' },
+            memory: { matcher: 'error.status == 429', builder: builderWithoutSteps('{"type": "resultTool", "toolName": "fetch_price", "input": {}}') },
         })
     }
 
@@ -128,7 +130,7 @@ describe('InvestigationMemory', () => {
         const model = useTurns(
             learningTurn(6, { matcher: 'error.status >= 400', builder: priceBuilder }),
             textTurn({ verdict: { type: 'adjust', explanation: 'A missing product, not a rate limit', matcher: 'error.status == 429', builder: null } }),
-            learningTurn(0, { matcher: 'error.status == 404', builder: '{"type": "result", "result": {"price": 0.0}}' }),
+            learningTurn(0, { matcher: 'error.status == 404', builder: builderWithoutSteps('{"type": "result", "result": {"price": 0.0}}') }),
             textTurn({ verdict: { type: 'confirm', explanation: 'Same missing product' } }),
         )
         const memory = createMemory(2)
@@ -145,7 +147,7 @@ describe('InvestigationMemory', () => {
     it('should use an adjusted builder\'s outcome for a call the entry still matches', async () => {
         const model = useTurns(
             learningTurn(6, { matcher: 'error.status >= 400', builder: priceBuilder }),
-            textTurn({ verdict: { type: 'adjust', explanation: 'Unavailable products are free', matcher: null, builder: '{"type": "result", "result": {"price": error.status == 503 ? 0.0 : args[0].qty * 2.0}}' } }),
+            textTurn({ verdict: { type: 'adjust', explanation: 'Unavailable products are free', matcher: null, builder: builderWithoutSteps('{"type": "result", "result": {"price": error.status == 503 ? 0.0 : args[0].qty * 2.0}}') } }),
         )
         const memory = createMemory(2)
 
@@ -154,6 +156,85 @@ describe('InvestigationMemory', () => {
 
         expect(model.doGenerateCalls).toHaveLength(2)
         expect(sources()).toEqual(['investigation', 'memoryConfirmation'])
+    })
+
+    it('should fail the investigation and keep the entry when an adjusted builder builds no valid outcome for the call', async () => {
+        const model = useTurns(
+            learningTurn(6, { matcher: 'error.status >= 400', builder: priceBuilder }),
+            textTurn({ verdict: { type: 'adjust', explanation: 'Unavailable products', matcher: null, builder: builderWithoutSteps('error.status == 503 ? {"type": "result"} : {"type": "result", "result": {"price": args[0].qty * 2.0}}') } }),
+            textTurn({ verdict: { type: 'confirm', explanation: 'Same failure' } }),
+        )
+        const memory = createMemory(2)
+
+        await callFailingWith(memory, 429, [{ qty: 3 }])
+        await expect(callFailingWith(memory, 503, [{ qty: 3 }])).rejects.toThrow('The builder\'s result is not a valid outcome')
+        await expect(callFailingWith(memory, 503, [{ qty: 3 }])).resolves.toEqual({ price: 6 })
+
+        expect(promptText(model.doGenerateCalls[2], 'user')).toContain('Matcher: error.status >= 400')
+        expect(sources()).toEqual(['investigation', 'memoryConfirmation'])
+    })
+
+    describe('with a builder whose step calls an investigation tool', () => {
+        const discountMemory: LearnedExpressions = {
+            matcher: 'error.status == 429',
+            builder: {
+                steps: [{ type: 'toolCall', name: 'discount', toolName: 'lookup_discount', inputExpression: '{"qty": args[0].qty}' }],
+                outcomeExpression: '{"type": "result", "result": {"price": args[0].qty * 2.0 - steps.discount.percent}}',
+            },
+        }
+
+        function lookupDiscountTool (execute: (input: { qty: number }) => { percent: number }): ReturnType<typeof defineTool<z.ZodObject<{ qty: z.ZodNumber }>, unknown, { percent: number }>> {
+            return defineTool({ name: 'lookup_discount', description: 'Look up the discount for a quantity', parameters: z.object({ qty: z.number() }), execute })
+        }
+
+        it('should run the tool when reusing a trusted entry, without a provider call', async () => {
+            const model = useTurns(learningTurn(6, discountMemory))
+            const execute = jest.fn((_input: { qty: number }) => ({ percent: 1 }))
+            const investigationTools = [lookupDiscountTool(execute)]
+            const memory = createMemory(1)
+
+            await expect(callFailingWith(memory, 429, [{ qty: 3 }], { investigationTools })).resolves.toEqual({ price: 6 })
+            await expect(callFailingWith(memory, 429, [{ qty: 5 }], { investigationTools })).resolves.toEqual({ price: 9 })
+
+            expect(execute).toHaveBeenCalledTimes(1)
+            expect(execute.mock.calls[0]?.[0]).toEqual({ qty: 5 })
+            expect(model.doGenerateCalls).toHaveLength(1)
+            expect(sources()).toEqual(['investigation', 'memory'])
+        })
+
+        it('should forget the entry when the tool fails and investigate the call instead', async () => {
+            const model = useTurns(learningTurn(6, discountMemory), learningTurn(0, null))
+            const investigationTools = [lookupDiscountTool(() => {
+                throw new Error('discount service down')
+            })]
+            const memory = createMemory(1)
+
+            await callFailingWith(memory, 429, [{ qty: 3 }], { investigationTools })
+            await expect(callFailingWith(memory, 429, [{ qty: 5 }], { investigationTools })).resolves.toEqual({ price: 0 })
+
+            expect(warn).toHaveBeenCalledWith(expect.stringContaining('Forgetting a remembered failure whose builder failed: Step "discount" calling lookup_discount failed'))
+            expect(model.doGenerateCalls).toHaveLength(2)
+        })
+
+        it('should keep the entry when the tool fails because the call aborted', async () => {
+            const controller = new AbortController()
+            const model = useTurns(learningTurn(6, discountMemory))
+            const execute = jest.fn()
+                .mockImplementationOnce(() => {
+                    controller.abort(new Error('cancelled'))
+                    throw new Error('discount service down')
+                })
+                .mockReturnValue({ percent: 1 })
+            const investigationTools = [lookupDiscountTool(execute)]
+            const memory = createMemory(1)
+
+            await callFailingWith(memory, 429, [{ qty: 3 }], { investigationTools })
+            await expect(callFailingWith(memory, 429, [{ qty: 5 }], { investigationTools }, controller.signal)).rejects.toThrow('cancelled')
+            await expect(callFailingWith(memory, 429, [{ qty: 7 }], { investigationTools })).resolves.toEqual({ price: 13 })
+
+            expect(model.doGenerateCalls).toHaveLength(1)
+            expect(sources()).toEqual(['investigation', 'memory'])
+        })
     })
 
     describe('when a call that waited for its limiter slot finds what another call remembered meanwhile', () => {
@@ -273,7 +354,7 @@ describe('InvestigationMemory', () => {
     })
 
     it('should forget a trusted entry whose payload stops fitting resultSchema and investigate the call instead', async () => {
-        const model = useTurns(learningTurn(6, { matcher: 'error.status == 429', builder: '{"type": "result", "result": {"price": args[0].price}}' }), learningTurn(0, null))
+        const model = useTurns(learningTurn(6, { matcher: 'error.status == 429', builder: builderWithoutSteps('{"type": "result", "result": {"price": args[0].price}}') }), learningTurn(0, null))
         const memory = createMemory(1)
 
         await callFailingWith(memory, 429, [{ price: 6 }])
@@ -285,7 +366,7 @@ describe('InvestigationMemory', () => {
 
     it('should not remember an outcome that doesn\'t fit resultSchema, without a retry turn', async () => {
         const model = useTurns(
-            textTurn({ outcome: { type: 'result', explanation: 'Guessed', result: { price: 'six' } }, memory: { matcher: 'true', builder: '{"type": "result", "result": {"price": "six"}}' } }),
+            textTurn({ outcome: { type: 'result', explanation: 'Guessed', result: { price: 'six' } }, memory: { matcher: 'true', builder: builderWithoutSteps('{"type": "result", "result": {"price": "six"}}') } }),
             learningTurn(0, null),
         )
         const memory = createMemory(1)
@@ -336,7 +417,7 @@ describe('InvestigationMemory', () => {
         class RateLimitedError extends Error {}
         const model = useTurns(textTurn({
             outcome: { type: 'error', explanation: 'Rate limited until the window resets', error: 'RateLimitedError', errorSchema: {} },
-            memory: { matcher: 'error.status == 429', builder: '{"type": "error", "error": "RateLimitedError", "errorSchema": {}}' },
+            memory: { matcher: 'error.status == 429', builder: builderWithoutSteps('{"type": "error", "error": "RateLimitedError", "errorSchema": {}}') },
         }))
         const memory = createMemory(1)
         const customErrors = [{ errorConstructor: RateLimitedError }]
