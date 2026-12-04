@@ -1,6 +1,6 @@
 {
     "name": "@ssandir/trypatch",
-    "version": "0.6.1",
+    "version": "0.7.0",
     "description": "Production error investigation and automatic resolution with AI-powered diagnostics",
     "license": "Apache-2.0",
     "homepage": "https://trypatch.dev",
