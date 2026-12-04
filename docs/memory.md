@@ -14,20 +14,20 @@ The same failure tends to come back: an upstream rate limit, a renamed field, a 
 - **Confirming.** A later call that the matcher accepts gets a short confirmation turn instead of a full investigation: the AI sees the builder's outcome for this call and confirms or adjusts it. Other calls that match while it runs wait for it.
 - **Trusted.** Once {@linkcode InvestigationMemoryOptions.confirmationsRequired | confirmationsRequired} investigations agree (the learning one included), matching calls get the builder's outcome with no provider call and no {@linkcode AiInvestigationOptions.limiter | limiter} slot.
 - **Adjusting.** In a confirmation, the AI can replace the matcher, the builder or both. If the new matcher no longer accepts the call, the call fails differently and is investigated as a new failure in the same turn. An entry whose matcher wrongly accepts more than {@linkcode InvestigationMemoryOptions.maxNonMatchingCalls | maxNonMatchingCalls} calls is forgotten.
-- **Forgetting.** If a builder fails, or builds a value that doesn't fit your `resultSchema`, a result tool's parameters or a custom error's parameters, the entry is forgotten and the call is investigated.
+- **Forgetting.** If a builder fails, or builds a value that doesn't fit your `resultSchema`, a result tool's parameters or a custom error's parameters, the entry is forgotten and the call is investigated. If the result tool of a remembered outcome throws, that call ends with the tool's error and the entry is forgotten, so the next matching call is investigated. A learned outcome whose result tool throws isn't remembered. A call that's aborted or times out doesn't count as a failure.
 
 ## Lifecycle
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Learned: an investigation's matcher and builder pass their checks (count 1)
+    [*] --> Learned: an investigation's matcher and builder pass their checks and its result tool, if any, succeeds (count 1)
     Learned --> Confirming: a later call matches
     Confirming --> Confirming: confirmed (count + 1)
     Confirming --> Learned: adjusted (count back to 1)
     Confirming --> Trusted: count reaches confirmationsRequired
     Learned --> Trusted: confirmationsRequired is 1
-    Confirming --> Forgotten: builder fails, or too many wrongly matched calls
-    Trusted --> Forgotten: builder fails
+    Confirming --> Forgotten: builder or result tool fails, or too many wrongly matched calls
+    Trusted --> Forgotten: builder or result tool fails
     Forgotten --> [*]
 ```
 

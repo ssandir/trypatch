@@ -3,10 +3,11 @@ import { Logger } from '../../../logger'
 import { mockCallTiming } from '../../../test/mockCallTiming'
 import { mockLanguageModel, mockTurn, promptText, type MockGenerateResult } from '../../../test/mockLanguageModel'
 import { mockMethodDescriptor } from '../../../test/mockMethodDecoratorContext'
-import type { ResolvedOutcome } from '../../../types'
+import type { AiInvestigationOptions, ResolvedOutcome } from '../../../types'
 import { buildInvestigationContext } from '../../investigationContext'
 import { createLanguageModel } from '../providers/languageModel/createLanguageModel'
 import { runAiInvestigation } from '../runAiInvestigation'
+import { defineTool } from '../tools'
 import { TEST_CEL_EXPRESSION_TOOL_NAME } from '../tools/builtin'
 import { InvestigationMemory } from './investigationMemory'
 import type { InvestigationMemoryOptions } from './types'
@@ -20,6 +21,7 @@ class HttpError extends Error {
 }
 
 describe('InvestigationMemory', () => {
+    const priceSchema = z.object({ price: z.number() })
     const priceBuilder = '{"type": "result", "result": {"price": args[0].qty * 2.0}}'
     const rateLimitMemory = { matcher: 'error.status == 429', builder: priceBuilder }
     const warn = jest.fn()
@@ -43,13 +45,48 @@ describe('InvestigationMemory', () => {
         return new InvestigationMemory({ confirmationsRequired, ...options }, new Logger({ logger: { ...console, warn } }))
     }
 
-    async function callFailingWith (memory: InvestigationMemory, status: number, args: unknown[]): Promise<unknown> {
+    async function callFailingWith (
+        memory: InvestigationMemory,
+        status: number,
+        args: unknown[],
+        outcomeOptions: Pick<AiInvestigationOptions<typeof priceSchema, unknown>, 'resultTools' | 'customErrors'> = {},
+        signal?: AbortSignal,
+    ): Promise<unknown> {
         const ctx = buildInvestigationContext(new HttpError(status), mockMethodDescriptor('getQuote'), undefined, args, mockCallTiming())
         return await runAiInvestigation(ctx, {
             investigationProvider: { provider: 'openai', apiKey: 'test-key' },
-            resultSchema: z.object({ price: z.number() }),
+            resultSchema: priceSchema,
             onAiInvestigationEnd,
-        }, undefined, undefined, memory)
+            ...outcomeOptions,
+        }, undefined, signal, memory)
+    }
+
+    function fetchPriceLearningTurn (): MockGenerateResult {
+        return textTurn({
+            outcome: { type: 'resultTool', explanation: 'The page moved, so fetch the new one', toolName: 'fetch_price', input: {} },
+            memory: { matcher: 'error.status == 429', builder: '{"type": "resultTool", "toolName": "fetch_price", "input": {}}' },
+        })
+    }
+
+    // Each call runs the next handler, so a test decides which uses of the remembered fix fail.
+    function fetchPriceTool (...handlers: (() => { price: number })[]): ReturnType<typeof defineTool<undefined, unknown, { price: number }>> {
+        let calls = 0
+        return defineTool({
+            name: 'fetch_price',
+            description: 'Fetch the price from the new page',
+            execute: () => {
+                const handler = handlers[Math.min(calls, handlers.length - 1)]
+                calls++
+                if (!handler) {
+                    throw new Error('fetchPriceTool needs a handler')
+                }
+                return handler()
+            },
+        })
+    }
+
+    function throwLayoutChanged (): never {
+        throw new Error('layout changed')
     }
 
     function sources (): string[] {
@@ -214,5 +251,83 @@ describe('InvestigationMemory', () => {
 
         expect(warn).toHaveBeenCalledWith(expect.stringContaining('[ssandir/trypatch] Forgetting a remembered failure whose builder failed: CEL evaluation failed'))
         expect(model.doGenerateCalls).toHaveLength(2)
+    })
+    it('should forget a trusted entry whose result tool fails, so the next matching call is investigated', async () => {
+        const model = useTurns(fetchPriceLearningTurn(), learningTurn(0, null))
+        const memory = createMemory(1)
+        const resultTools = [fetchPriceTool(() => ({ price: 6 }), throwLayoutChanged)]
+
+        await expect(callFailingWith(memory, 429, [{ qty: 3 }], { resultTools })).resolves.toEqual({ price: 6 })
+        await expect(callFailingWith(memory, 429, [{ qty: 3 }], { resultTools })).rejects.toThrow('layout changed')
+        await expect(callFailingWith(memory, 429, [{ qty: 3 }], { resultTools })).resolves.toEqual({ price: 0 })
+
+        expect(warn).toHaveBeenCalledWith('[ssandir/trypatch] Forgetting a remembered failure whose result tool fetch_price failed', new Error('layout changed'))
+        expect(model.doGenerateCalls).toHaveLength(2)
+        expect(sources()).toEqual(['investigation', 'memory', 'investigation'])
+    })
+
+    it('should not remember a learned outcome whose result tool fails', async () => {
+        const model = useTurns(fetchPriceLearningTurn(), learningTurn(0, null))
+        const memory = createMemory(1)
+        const resultTools = [fetchPriceTool(throwLayoutChanged)]
+
+        await expect(callFailingWith(memory, 429, [{ qty: 3 }], { resultTools })).rejects.toThrow('layout changed')
+        await expect(callFailingWith(memory, 429, [{ qty: 3 }], { resultTools })).resolves.toEqual({ price: 0 })
+
+        expect(model.doGenerateCalls).toHaveLength(2)
+        expect(sources()).toEqual(['investigation', 'investigation'])
+    })
+
+    it('should keep remembering an outcome that is a custom error', async () => {
+        class RateLimitedError extends Error {}
+        const model = useTurns(textTurn({
+            outcome: { type: 'error', explanation: 'Rate limited until the window resets', error: 'RateLimitedError', errorSchema: {} },
+            memory: { matcher: 'error.status == 429', builder: '{"type": "error", "error": "RateLimitedError", "errorSchema": {}}' },
+        }))
+        const memory = createMemory(1)
+        const customErrors = [{ errorConstructor: RateLimitedError }]
+
+        await expect(callFailingWith(memory, 429, [{ qty: 3 }], { customErrors })).rejects.toThrow(RateLimitedError)
+        await expect(callFailingWith(memory, 429, [{ qty: 3 }], { customErrors })).rejects.toThrow(RateLimitedError)
+
+        expect(model.doGenerateCalls).toHaveLength(1)
+        expect(sources()).toEqual(['investigation', 'memory'])
+    })
+
+    it('should keep an entry whose result tool fails because the call aborted', async () => {
+        const controller = new AbortController()
+        const model = useTurns(fetchPriceLearningTurn())
+        const memory = createMemory(1)
+        const resultTools = [fetchPriceTool(
+            () => ({ price: 6 }),
+            () => {
+                controller.abort(new Error('cancelled'))
+                return throwLayoutChanged()
+            },
+            () => ({ price: 8 }),
+        )]
+
+        await callFailingWith(memory, 429, [{ qty: 3 }], { resultTools })
+        await expect(callFailingWith(memory, 429, [{ qty: 3 }], { resultTools }, controller.signal)).rejects.toThrow('cancelled')
+        await expect(callFailingWith(memory, 429, [{ qty: 3 }], { resultTools })).resolves.toEqual({ price: 8 })
+
+        expect(model.doGenerateCalls).toHaveLength(1)
+        expect(sources()).toEqual(['investigation', 'memory'])
+    })
+
+    it('should let calls waiting on a confirmation investigate once its result tool fails', async () => {
+        const model = useTurns(fetchPriceLearningTurn(), textTurn({ verdict: { type: 'confirm', explanation: 'Same moved page' } }), learningTurn(0, null))
+        const memory = createMemory(2)
+        const resultTools = [fetchPriceTool(() => ({ price: 6 }), throwLayoutChanged)]
+
+        await callFailingWith(memory, 429, [{ qty: 3 }], { resultTools })
+        const [confirming, waiting] = await Promise.allSettled([
+            callFailingWith(memory, 429, [{ qty: 3 }], { resultTools }),
+            callFailingWith(memory, 429, [{ qty: 3 }], { resultTools }),
+        ])
+
+        expect(confirming).toMatchObject({ status: 'rejected', reason: new Error('layout changed') })
+        expect(waiting).toEqual({ status: 'fulfilled', value: { price: 0 } })
+        expect(model.doGenerateCalls).toHaveLength(3)
     })
 })

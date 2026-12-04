@@ -80,7 +80,11 @@ export class MemoryEntries {
 
     async forget (entry: MemoryEntry): Promise<void> {
         const entries = await this.read()
-        await this.write(entries.filter(candidate => candidate.id !== entry.id))
+        const remaining = entries.filter(candidate => candidate.id !== entry.id)
+        // Calls failing on one entry at once each forget it, and rewriting an unchanged value could overwrite another process's change.
+        if (remaining.length < entries.length) {
+            await this.write(remaining)
+        }
     }
 
     private async read (): Promise<MemoryEntry[]> {

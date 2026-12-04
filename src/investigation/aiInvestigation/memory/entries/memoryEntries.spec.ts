@@ -75,6 +75,16 @@ describe('MemoryEntries', () => {
         expect(withNonMatchingCall).toMatchObject({ confirmations: 1, nonMatchingCalls: [callWithStatus(404)] })
     })
 
+    it('should not write when forgetting an entry that is already gone', async () => {
+        const { entries, store, entry } = await rememberedEntry()
+        await entries.forget(entry)
+        const set = jest.spyOn(store, 'set')
+
+        await entries.forget(entry)
+
+        expect(set).not.toHaveBeenCalled()
+    })
+
     it('should forget an entry whose matcher wrongly accepts more calls than maxNonMatchingCalls', async () => {
         const { entries, store, entry } = await rememberedEntry(1)
         const narrower = { ...expressions, matcher: compileCelMatcher('error.status == 429') }

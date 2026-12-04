@@ -1,6 +1,6 @@
-import type { OutcomeSource } from '../../../types'
+import type { ResolvedOutcome } from '../../../types'
 import type { CelCallVariables } from '../cel'
-import type { InvestigationOutcome, OutcomePayloadSchemas, OutcomeSchema } from '../outcomeSchema'
+import type { InvestigationOutcome, OutcomePayloadSchemas, OutcomeSchema, SourcedOutcome } from '../outcomeSchema'
 import type { ConversationRunner } from '../providers/languageModel/conversationRunner'
 import type { InvestigationMemoryStore, MemoryEntry } from './entries'
 
@@ -36,8 +36,8 @@ export type InvestigationMemoryOptions = {
 /** {@link InvestigationMemoryOptions} with every default filled in. */
 export type ResolvedMemoryOptions = Required<InvestigationMemoryOptions>
 
-/** A failed call and what memory needs to work out its outcome: the call's data, the investigation prompt and schemas, and model conversations. */
-export type OutcomeRequest = {
+/** A failed call and what memory needs to resolve its outcome: the call's data, the investigation prompt and schemas, model conversations and outcome resolution. */
+export type OutcomeRequest<Result = unknown> = {
     celVariables: CelCallVariables
     /** The investigation prompt, which memory extends with its own instructions. */
     userPrompt: string
@@ -47,16 +47,12 @@ export type OutcomeRequest = {
     payloadSchemas: OutcomePayloadSchemas
     /** Only `run`, so memory doesn't depend on the tool context type the runner carries. */
     conversationRunner: Pick<ConversationRunner<unknown>, 'run'>
+    /** Applies the outcome memory settled on; rejects only with the abort reason. */
+    resolveOutcome: (sourcedOutcome: SourcedOutcome) => Promise<ResolvedOutcome<Result>>
 }
 
 /** What the expression checks need from a call to validate a builder's outcome. */
 export type OutcomeCheckContext = Pick<OutcomeRequest, 'celVariables' | 'outcomeEnvelopeSchema' | 'payloadSchemas'>
-
-/** An outcome and where it came from. */
-export type SourcedOutcome = {
-    outcome: InvestigationOutcome
-    source: OutcomeSource
-}
 
 export type LearningResult = {
     outcome: InvestigationOutcome
