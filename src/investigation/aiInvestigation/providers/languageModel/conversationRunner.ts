@@ -2,18 +2,18 @@ import type { JSONSchema } from 'json-schema-to-ts'
 import type { InvestigationLimiterLike } from '../../limiter'
 import type { InvestigationProviderConfig } from '../types'
 import { LanguageModelConversation } from './conversation'
-import type { LanguageModelInvestigationOptions } from './types'
+import type { LanguageModelConversationOptions } from './types'
 
-/** Opens model conversations for one failed call; each holds a limiter slot for as long as it stays open. */
-export class ConversationRunner<C> {
+/** Opens model conversations for one failed call; each holds a limiter slot until its callback settles. */
+export class ConversationRunner {
     constructor (
         private readonly config: InvestigationProviderConfig,
         private readonly systemPrompt: string,
         private readonly limiter: InvestigationLimiterLike | undefined,
-        private readonly options: LanguageModelInvestigationOptions<C>,
+        private readonly options: LanguageModelConversationOptions,
     ) {}
 
-    /** Runs `talk` in a new conversation, closed once `talk` settles. */
+    /** Runs `talk` in a new conversation. */
     async run<Result> (talk: (conversation: LanguageModelConversation) => Promise<Result>): Promise<Result> {
         // The limiter only holds a slot while the task it runs is pending, so the whole conversation goes inside it.
         return this.limiter
@@ -30,11 +30,6 @@ export class ConversationRunner<C> {
     }
 
     private async talkInNewConversation<Result> (talk: (conversation: LanguageModelConversation) => Promise<Result>): Promise<Result> {
-        const conversation = await LanguageModelConversation.open(this.config, this.systemPrompt, this.options)
-        try {
-            return await talk(conversation)
-        } finally {
-            await conversation.close()
-        }
+        return await talk(await LanguageModelConversation.open(this.config, this.systemPrompt, this.options))
     }
 }

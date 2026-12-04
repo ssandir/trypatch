@@ -9,14 +9,11 @@ import {
 import type { Vault } from 'flare-redact'
 import { withDeadline } from '../../../../abort/withDeadline'
 import { TrypatchConfigError } from '../../../../errors'
-import { Logger } from '../../../../logger'
 import { callTool } from '../../tools/tool'
 import { toInputJsonSchema } from '../../tools/schema'
 import { restoreInvestigationResponse } from '../../redact/flareRedact'
 import type { InvestigationTool } from '../../../../types'
 import { MAX_TOOL_NAME_LENGTH } from './constants'
-import { connectMcpTools } from './mcp'
-import type { InvestigationToolset, LanguageModelInvestigationOptions } from './types'
 
 type ToolExecute = (input: unknown, options: ToolExecutionOptions<unknown>) => unknown
 
@@ -78,18 +75,12 @@ function mergeTools (investigationTools: ToolSet | undefined, mcpTools: ToolSet)
     return Object.keys(tools).length > 0 ? tools : undefined
 }
 
-/** Adapts investigation tools and connects MCP servers into one AI SDK tool set; `close` disconnects the servers. */
-export async function connectInvestigationToolset<C> (options: LanguageModelInvestigationOptions<C>): Promise<InvestigationToolset> {
-    const { vault } = options
-    const mcp = await connectMcpTools(options.mcpServers ?? [], options.signal, options.logger ?? new Logger())
-
-    try {
-        return {
-            tools: mergeTools(toolsToAiSdkTools(options.investigationTools, options.toolContext, vault), guardMcpTools(mcp.tools, vault)),
-            close: mcp.close,
-        }
-    } catch (error) {
-        await mcp.close()
-        throw error
-    }
+/** Adapts investigation and MCP tools into one AI SDK tool set; throws {@link TrypatchConfigError} on an MCP tool name that clashes or is too long. */
+export function adaptToolsForModel<C> (
+    investigationTools: InvestigationTool<C>[] | undefined,
+    toolContext: C | undefined,
+    mcpTools: ToolSet,
+    vault: Vault | undefined,
+): ToolSet | undefined {
+    return mergeTools(toolsToAiSdkTools(investigationTools, toolContext, vault), guardMcpTools(mcpTools, vault))
 }

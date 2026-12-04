@@ -1,12 +1,13 @@
 import type { JSONSchema } from 'json-schema-to-ts'
-import type { AiInvestigationOptions, InvestigationContext } from '../../types'
+import type { AiInvestigationOptions, InvestigationContext, ResolvedOutcome } from '../../types'
 import type { Logger } from '../../logger'
 import { buildInvestigationPrompt } from './prompt/buildPrompt'
 import { qualifiedMethodName } from '../investigationContext'
-import type { Schema } from '../../schema/types'
+import type { Schema, SchemaInfer } from '../../schema/types'
 import { createInvestigationToolbox } from './tools/builtin'
 import { createInvestigationVault } from './redact/flareRedact'
 import { ConversationRunner } from './providers/languageModel/conversationRunner'
+import { InvestigationToolset } from './providers/languageModel/investigationToolset'
 import { buildCelCallVariables } from './cel'
 import type { InvestigationMemory } from './memory'
 import {
@@ -19,7 +20,7 @@ import {
 import { resolveOutcome } from './resolveOutcome'
 
 async function investigateInOneTurn (
-    conversationRunner: Pick<ConversationRunner<unknown>, 'sendOneTurn'>,
+    conversationRunner: Pick<ConversationRunner, 'sendOneTurn'>,
     userPrompt: string,
     outcomeSchema: JSONSchema,
     outcomeEnvelopeSchema: JSONSchema,
@@ -54,7 +55,7 @@ export async function runAiInvestigation<S extends Schema, C> (
     const schemaOptions = outcomeSchemaOptions(options)
     const prompts = buildInvestigationPrompt(ctx, sanitizedArgs, investigationBehavior)
     const celVariables = memory ? buildCelCallVariables(ctx, sanitizedArgs) : undefined
-    const conversationRunner = new ConversationRunner(investigationProvider, prompts.systemPrompt, limiter, {
+    const toolset = new InvestigationToolset({
         investigationTools: createInvestigationToolbox({
             sanitizedFailedCall: { error: ctx.error, args: sanitizedArgs },
             celVariables,
@@ -62,26 +63,35 @@ export async function runAiInvestigation<S extends Schema, C> (
             allowSafeToolbox: investigationBehavior.allowSafeToolbox,
         }),
         toolContext,
-        vault: createInvestigationVault(redactConfig),
         mcpServers,
         logger,
+        signal,
+    })
+    const conversationRunner = new ConversationRunner(investigationProvider, prompts.systemPrompt, limiter, {
+        toolset,
+        vault: createInvestigationVault(redactConfig),
         signal,
     })
     const outcomeSchema = buildOutcomeSchema(schemaOptions)
     const outcomeEnvelopeSchema = buildOutcomeEnvelopeSchema(schemaOptions)
 
     const outcomeApplicationContext = { resultSchema, customErrors, resultTools, toolContext, signal }
-    const resolved = memory && celVariables
-        ? await memory.resolveOutcome({
-            celVariables,
-            userPrompt: prompts.userPrompt,
-            outcomeSchema,
-            outcomeEnvelopeSchema,
-            payloadSchemas: { resultSchema, customErrors, resultTools },
-            conversationRunner,
-            resolveOutcome: async sourcedOutcome => await resolveOutcome(sourcedOutcome, outcomeApplicationContext),
-        })
-        : await resolveOutcome(await investigateInOneTurn(conversationRunner, prompts.userPrompt, outcomeSchema, outcomeEnvelopeSchema), outcomeApplicationContext)
+    let resolved: ResolvedOutcome<SchemaInfer<S>>
+    try {
+        resolved = memory && celVariables
+            ? await memory.resolveOutcome({
+                celVariables,
+                userPrompt: prompts.userPrompt,
+                outcomeSchema,
+                outcomeEnvelopeSchema,
+                payloadSchemas: { resultSchema, customErrors, resultTools },
+                conversationRunner,
+                resolveOutcome: async sourcedOutcome => await resolveOutcome(sourcedOutcome, outcomeApplicationContext),
+            })
+            : await resolveOutcome(await investigateInOneTurn(conversationRunner, prompts.userPrompt, outcomeSchema, outcomeEnvelopeSchema), outcomeApplicationContext)
+    } finally {
+        await toolset.close()
+    }
 
     logger?.info(`Investigation of ${qualifiedMethodName(ctx)} ended with outcome ${resolved.type} from ${resolved.source}`, resolved.explanation)
 

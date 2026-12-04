@@ -44,8 +44,7 @@ export type OutcomeRequest<Result = unknown> = {
     outcomeEnvelopeSchema: OutcomeSchema
     /** The method's own schemas, so memory can reject a builder whose payload doesn't fit before reusing it. */
     payloadSchemas: OutcomePayloadSchemas
-    /** Only `run`, so memory doesn't depend on the tool context type the runner carries. */
-    conversationRunner: Pick<ConversationRunner<unknown>, 'run'>
+    conversationRunner: Pick<ConversationRunner, 'run'>
     /** Applies the outcome memory settled on; rejects only with the abort reason. */
     resolveOutcome: (sourcedOutcome: SourcedOutcome) => Promise<ResolvedOutcome<Result>>
 }

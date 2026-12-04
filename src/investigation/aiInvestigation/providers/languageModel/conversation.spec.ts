@@ -1,7 +1,7 @@
 import { createMCPClient, type MCPClient } from '@ai-sdk/mcp'
 import { Experimental_StdioMCPTransport } from '@ai-sdk/mcp/mcp-stdio'
 import { jsonSchema, tool, type ToolSet } from 'ai'
-import { createVault } from 'flare-redact'
+import { createVault, type Vault } from 'flare-redact'
 import { z } from 'zod/v4'
 import {
     mockLanguageModel,
@@ -17,7 +17,11 @@ import { buildOutcomeSchema } from '../../outcomeSchema'
 import { createLanguageModel } from './createLanguageModel'
 import type { InvestigationProviderConfig } from '../types'
 import { LanguageModelConversation } from './conversation'
-import type { LanguageModelInvestigationOptions } from './types'
+import { InvestigationToolset } from './investigationToolset'
+import type { InvestigationToolsetOptions } from './types'
+
+// runAiInvestigation creates one toolset per failed call, so each test conversation gets its own.
+type ConversationTestOptions<C> = InvestigationToolsetOptions<C> & { vault?: Vault }
 
 jest.mock('./createLanguageModel')
 jest.mock('@ai-sdk/mcp', () => ({ createMCPClient: jest.fn() }))
@@ -29,26 +33,27 @@ describe('LanguageModelConversation', () => {
     })
     const config = { provider: 'claude', apiKey: 'key' } as const
 
-    async function sendOneTurn<C> (providerConfig: InvestigationProviderConfig, options: LanguageModelInvestigationOptions<C>): Promise<unknown> {
+    async function sendOneTurn<C> (providerConfig: InvestigationProviderConfig, options: ConversationTestOptions<C>): Promise<unknown> {
         return (await sendTurns(providerConfig, 'Investigate', options, ['Something failed']))[0]
     }
 
     async function sendTurns<C> (
         providerConfig: InvestigationProviderConfig,
         systemPrompt: string,
-        options: LanguageModelInvestigationOptions<C>,
+        options: ConversationTestOptions<C>,
         userPrompts: string[],
     ): Promise<unknown[]> {
-        const conversation = await LanguageModelConversation.open(providerConfig, systemPrompt, options)
-        const responses: unknown[] = []
+        const toolset = new InvestigationToolset(options)
         try {
+            const conversation = await LanguageModelConversation.open(providerConfig, systemPrompt, { toolset, vault: options.vault, signal: options.signal })
+            const responses: unknown[] = []
             for (const userPrompt of userPrompts) {
                 responses.push(await conversation.send(userPrompt, outcomeSchema))
             }
+            return responses
         } finally {
-            await conversation.close()
+            await toolset.close()
         }
-        return responses
     }
 
     function finalOutcome (status: string): MockGenerateResult {
