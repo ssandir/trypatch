@@ -107,9 +107,9 @@ export class InvestigationMemory {
     private async learnInConversation<Result> (conversation: LanguageModelConversation, userPrompt: string, request: OutcomeRequest<Result>): Promise<ResolveAfterConversation<Result>> {
         const { outcome, expressions } = await investigateAndLearn(conversation, userPrompt, request, this.options.expressionRetries, this.logger)
         const sourcedOutcome: SourcedOutcome = { outcome, source: 'investigation' }
-        // Stored while the slot is still held, so calls queued behind this one confirm the entry instead of each investigating the failure again.
-        const learnedEntry = expressions && await this.entries.remember(expressions, outcome.explanation, request.celVariables)
-        if (learnedEntry) {
+        if (expressions) {
+            // Stored while the slot is still held, so calls queued behind this one confirm the entry instead of each investigating the failure again.
+            const learnedEntry = await this.entries.remember(expressions, outcome.explanation, request.celVariables)
             return async () => await this.resolveAndUpdateEntry(learnedEntry, sourcedOutcome, request)
         }
         return async () => await request.resolveOutcome(sourcedOutcome)

@@ -35,15 +35,12 @@ export class MemoryEntries {
         return findMatchingEntry(await this.read(), celVariables)
     }
 
-    /** Stores a newly learned entry with one confirmation and returns it, unless an entry already matches its first call. */
-    async remember (expressions: Pick<MemoryEntry, 'matcher' | 'builder'>, explanation: string, firstCall: CelCallVariables): Promise<MemoryEntry | undefined> {
+    /** Stores a newly learned entry with one confirmation and returns it. */
+    async remember (expressions: Pick<MemoryEntry, 'matcher' | 'builder'>, explanation: string, firstCall: CelCallVariables): Promise<MemoryEntry> {
         const entries = await this.read()
-        // Concurrent misses can learn the same failure; the entry stored first wins.
-        if (findMatchingEntry(entries, firstCall)) {
-            return undefined
-        }
         const now = new Date()
         const entry = { id: randomUUID(), ...expressions, confirmations: 1, explanation, firstCall, nonMatchingCalls: [], rememberedAt: now, lastMatchedAt: now }
+        // Appended, so when concurrent misses learn the same failure, the entry stored first keeps winning the match.
         await this.write([...entries, entry])
         return entry
     }

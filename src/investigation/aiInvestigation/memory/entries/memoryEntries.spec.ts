@@ -70,13 +70,13 @@ describe('MemoryEntries', () => {
         expect((await entries.find(callWithStatus(503)))?.id).toBe(entry.id)
     })
 
-    it('should not store a second entry for a call an entry already matches', async () => {
+    it('should store a second entry for a call an entry already matches, after the first, which keeps matching', async () => {
         const { entries, store, entry } = await rememberedEntry()
 
         const duplicate = await entries.remember({ ...expressions, matcher: compileCelMatcher('error.status == 429') }, 'Duplicate', callWithStatus(429))
 
-        expect(duplicate).toBeUndefined()
-        expect((await storedEntries(store)).map(stored => stored.id)).toEqual([entry.id])
+        expect((await storedEntries(store)).map(stored => stored.id)).toEqual([entry.id, duplicate.id])
+        expect((await entries.find(callWithStatus(429)))?.id).toBe(entry.id)
     })
 
     it('should start the count over on an adjustment, keeping a call the old matcher wrongly accepted', async () => {
