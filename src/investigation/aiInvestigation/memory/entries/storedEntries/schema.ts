@@ -2,7 +2,7 @@ import { z } from 'zod/v4'
 import { parseBuilderSource } from '../../memorySchema'
 
 // Bumped when the stored shape changes, so an older value is dropped instead of misread.
-export const STORED_ENTRIES_VERSION = 2
+export const STORED_ENTRIES_VERSION = 3
 
 const storedCallSchema = z.object({
     error: z.unknown(),
@@ -22,10 +22,15 @@ export const storedEntriesSchema = z.object({
         id: z.string(),
         matcher: z.string(),
         builder: storedBuilderSchema,
-        confirmations: z.number().int().min(1),
+        confirmations: z.number().int().min(0),
         explanation: z.string(),
         firstCall: storedCallSchema,
         nonMatchingCalls: z.array(storedCallSchema),
+        failedCalls: z.array(z.object({
+            call: storedCallSchema,
+            failedAt: z.date(),
+            failure: z.object({ type: z.literal('resultToolFailed'), toolName: z.string(), message: z.string() }),
+        })),
         rememberedAt: z.date(),
         lastMatchedAt: z.date(),
     })),

@@ -1,7 +1,7 @@
 import type { CelCallVariables } from '../cel'
 import { formatForLLM } from '../prompt/formatForLLM'
 import { TEST_CEL_EXPRESSION_TOOL_NAME, waitTool } from '../tools/builtin'
-import type { MemoryEntry } from './entries'
+import type { FailedCall, MemoryEntry } from './entries'
 import type { BuilderSource } from './memorySchema'
 import type { BuiltOutcome } from './types'
 
@@ -44,6 +44,10 @@ function formatCall (celVariables: CelCallVariables): string {
     return formatForLLM({ error: celVariables.error, args: celVariables.args })
 }
 
+function formatFailedCall ({ call, failedAt, failure }: FailedCall): string {
+    return `At ${failedAt.toISOString()}, result tool ${failure.toolName} failed with "${failure.message}" for this call: ${formatCall(call)}`
+}
+
 /** Appended to the investigation prompt when memory is on, asking for a matcher and builder next to the outcome. */
 export function buildLearningInstructions (): string {
     return [
@@ -64,9 +68,10 @@ export function buildConfirmationPrompt (entry: MemoryEntry, built: BuiltOutcome
         `Builder:\n${formatForLLM(entry.builder.source)}`,
         ...entry.builder.steps.length > 0 ? [`The builder's steps already ran for this call and returned:\n${formatForLLM(built.stepResults)}`] : [],
         `Builder outcome for this call:\n${formatForLLM(built.outcome)}`,
-        `Remembered at ${entry.rememberedAt.toISOString()}, last matched a call at ${entry.lastMatchedAt.toISOString()}, confirmed by ${entry.confirmations} investigation${entry.confirmations === 1 ? '' : 's'} including the one that learned it.`,
+        `Remembered at ${entry.rememberedAt.toISOString()}, last matched a call at ${entry.lastMatchedAt.toISOString()}; ${entry.confirmations} investigation${entry.confirmations === 1 ? '' : 's'} agreed with it since it was learned, adjusted or its outcome last failed.`,
         `First remembered call, for which the builder is correct:\n${formatCall(entry.firstCall)}`,
         ...entry.nonMatchingCalls.length > 0 ? [`Calls the matcher must not match, numbered:\n${entry.nonMatchingCalls.map((nonMatchingCall, index) => `${index + 1}. ${formatCall(nonMatchingCall)}`).join('\n')}`] : [],
+        ...entry.failedCalls.length > 0 ? [`Its outcome failed for these recent calls, oldest first. A failure may have been temporary: confirm only if the outcome is still correct for this call, otherwise adjust so it doesn't fail the same way.\n${entry.failedCalls.map(formatFailedCall).join('\n')}`] : [],
         'Answer `confirm` if the builder outcome is correct. Otherwise answer `adjust`: a new matcher that rejects this call if it fails differently, a new builder that produces its correct outcome if it fails the same way, or both; set the one you keep to `null`.',
         BUILDER_GUIDE,
         CHECK_EXPRESSIONS_INSTRUCTION,

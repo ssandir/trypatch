@@ -4,7 +4,7 @@ import { CelExpressionError } from '../cel'
 import type { SourcedOutcome } from '../outcomeSchema'
 import type { LanguageModelConversation } from '../providers/languageModel/conversation'
 import { runBuilder, ToolStepError } from './builder'
-import { MemoryEntries, type MemoryEntry } from './entries'
+import { MemoryEntries, type FailedCall, type MemoryEntry } from './entries'
 import { compileAdjustedExpressions } from './expressionChecks'
 import { investigateAndLearn } from './learnEntry'
 import { buildConfirmationPrompt, buildLearningInstructions, buildRelearnPrompt } from './memoryPrompt'
@@ -120,8 +120,9 @@ export class InvestigationMemory {
         const { outcome } = sourcedOutcome
         // Error outcomes are the remembered decision and other payloads were checked before they were remembered or reused, so only a result tool fails here.
         if (resolved.type === 'error' && outcome.type === 'resultTool') {
-            this.logger.warn(`Forgetting a remembered failure whose result tool ${outcome.toolName} failed`, resolved.error)
-            await this.entries.forget(entry)
+            this.logger.warn(`Confirming a remembered failure again, since its result tool ${outcome.toolName} failed`, resolved.error)
+            const failure: FailedCall['failure'] = { type: 'resultToolFailed', toolName: outcome.toolName, message: `${resolved.error.name}: ${resolved.error.message}` }
+            await this.entries.recordFailure(entry, { call: request.celVariables, failedAt: new Date(), failure })
         } else {
             await this.entries.recordMatch(entry)
         }

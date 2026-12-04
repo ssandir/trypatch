@@ -16,7 +16,8 @@ The same failure tends to come back: an upstream rate limit, a renamed field, a 
 - **Confirming.** A later call that the matcher accepts gets a short confirmation turn instead of a full investigation: the AI sees the builder's outcome for this call and when the entry was remembered and last matched, and confirms or adjusts it. Calls that match while it runs get confirmation turns of their own, so the entry is confirmed sooner.
 - **Trusted.** Once {@linkcode InvestigationMemoryOptions.confirmationsRequired | confirmationsRequired} investigations agree (the learning one included), matching calls get the builder's outcome with no provider call and no {@linkcode AiInvestigationOptions.limiter | limiter} slot.
 - **Adjusting.** In a confirmation, the AI can replace the matcher, the builder or both. If the new matcher no longer accepts the call, the call fails differently and is investigated as a new failure in the same turn. An entry whose matcher wrongly accepts more than {@linkcode InvestigationMemoryOptions.maxNonMatchingCalls | maxNonMatchingCalls} calls is forgotten.
-- **Forgetting.** If a builder fails, or builds a value that doesn't fit your `resultSchema`, a result tool's parameters or a custom error's parameters, the entry is forgotten and the call is investigated. If the result tool of a remembered outcome throws, the investigation that learned it included, that call ends with the tool's error and the entry is forgotten, so the next matching call is investigated. A call that's aborted or times out doesn't count as a failure.
+- **Failed result tools.** If the result tool of a remembered outcome throws, the investigation that learned it included, that call ends with the tool's error. The entry keeps the call and stops being trusted: the next matching call gets a confirmation turn that shows the 3 latest failures, so the AI can confirm a temporary failure or adjust the entry.
+- **Forgetting.** If a builder fails, or builds a value that doesn't fit your `resultSchema`, a result tool's parameters or a custom error's parameters, the entry is forgotten and the call is investigated. A call that's aborted or times out doesn't count as a failure.
 
 ## Lifecycle
 
@@ -28,9 +29,12 @@ stateDiagram-v2
     Confirming --> Learned: adjusted (count back to 1)
     Confirming --> Trusted: count reaches confirmationsRequired
     Learned --> Trusted: confirmationsRequired is 1
-    Learned --> Forgotten: the learning investigation's result tool fails
-    Confirming --> Forgotten: builder or result tool fails, or too many wrongly matched calls
-    Trusted --> Forgotten: builder or result tool fails
+    Learned --> Failed: result tool fails (count 0)
+    Confirming --> Failed: result tool fails (count 0)
+    Trusted --> Failed: result tool fails (count 0)
+    Failed --> Learned: next matching call confirmed or adjusted (count 1)
+    Confirming --> Forgotten: builder fails, or too many wrongly matched calls
+    Trusted --> Forgotten: builder fails
     Forgotten --> [*]
 ```
 

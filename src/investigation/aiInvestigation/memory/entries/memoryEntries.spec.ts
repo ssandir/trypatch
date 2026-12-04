@@ -2,10 +2,10 @@ import { Logger } from '../../../../logger'
 import { compileCelMatcher, type CelCallVariables } from '../../cel'
 import { builderWithoutSteps } from '../../../../test/memoryBuilder'
 import { compileBuilder } from '../builder'
-import { MATCH_RECORD_INTERVAL_MS, MemoryEntries } from './memoryEntries'
+import { FAILED_CALLS_KEPT, MATCH_RECORD_INTERVAL_MS, MemoryEntries } from './memoryEntries'
 import { InProcessMemoryStore } from './memoryStore'
 import { CompiledExpressionCache, parseStoredEntries } from './storedEntries'
-import type { MemoryEntry } from './types'
+import type { FailedCall, MemoryEntry } from './types'
 
 describe('MemoryEntries', () => {
     const info = jest.fn()
@@ -64,7 +64,7 @@ describe('MemoryEntries', () => {
     it('should store an entry under its namespace and read it back with its calls intact', async () => {
         const { entries, entry } = await rememberedEntry()
 
-        expect(entry).toMatchObject({ confirmations: 1, explanation: 'Rate limited', firstCall: callWithStatus(429), nonMatchingCalls: [], rememberedAt, lastMatchedAt: rememberedAt })
+        expect(entry).toMatchObject({ confirmations: 1, explanation: 'Rate limited', firstCall: callWithStatus(429), nonMatchingCalls: [], failedCalls: [], rememberedAt, lastMatchedAt: rememberedAt })
         expect(entry.matcher.source).toBe('error.status >= 400')
         expect(entry.builder.source).toEqual(expressions.builder.source)
         expect((await entries.find(callWithStatus(503)))?.id).toBe(entry.id)
@@ -92,6 +92,24 @@ describe('MemoryEntries', () => {
         expect(stillMatchingCall).toMatchObject({ confirmations: 1, nonMatchingCalls: [], rememberedAt })
         expect(stillMatchingCall?.builder.source).toEqual(adjusted.builder.source)
         expect(withNonMatchingCall).toMatchObject({ confirmations: 1, nonMatchingCalls: [callWithStatus(404)] })
+    })
+
+    it('should keep the latest FAILED_CALLS_KEPT failed calls, read back intact, and drop the count to 0', async () => {
+        const { entries, store, entry } = await rememberedEntry()
+        await entries.recordConfirmation(entry)
+        const failedCalls: FailedCall[] = [404, 409, 500, 502].map((status, index) => ({
+            call: callWithStatus(status),
+            failedAt: laterBy(index * 1000),
+            failure: { type: 'resultToolFailed', toolName: 'fetch_price', message: `Error: failed with ${status}` },
+        }))
+
+        for (const failedCall of failedCalls) {
+            await entries.recordFailure(entry, failedCall)
+        }
+
+        const [failedEntry] = await storedEntries(store)
+        expect(failedEntry?.confirmations).toBe(0)
+        expect(failedEntry?.failedCalls).toEqual(failedCalls.slice(-FAILED_CALLS_KEPT))
     })
 
     it('should record a match only once MATCH_RECORD_INTERVAL_MS has passed since the last match', async () => {

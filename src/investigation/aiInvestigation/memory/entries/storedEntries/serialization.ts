@@ -27,5 +27,6 @@ export function parseStoredEntries (value: string, expressions: CompiledExpressi
         builder: expressions.builder(entry.builder),
         firstCall: toCelVariables(entry.firstCall),
         nonMatchingCalls: entry.nonMatchingCalls.map(toCelVariables),
+        failedCalls: entry.failedCalls.map(failedCall => ({ ...failedCall, call: toCelVariables(failedCall.call) })),
     }))
 }

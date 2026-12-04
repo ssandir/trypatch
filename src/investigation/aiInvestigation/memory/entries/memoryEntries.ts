@@ -3,12 +3,14 @@ import type { Logger } from '../../../../logger'
 import type { CelCallVariables } from '../../cel'
 import { findMatchingEntry } from './entryMatching'
 import { CompiledExpressionCache, parseStoredEntries, stringifyStoredEntries } from './storedEntries'
-import type { InvestigationMemoryStore, MemoryEntry } from './types'
+import type { FailedCall, InvestigationMemoryStore, MemoryEntry } from './types'
 
 const STORE_KEY_PREFIX = 'trypatch:memory:'
 
 // Trusted reuses otherwise wrote the whole namespace on every matching call, widening the window for overwriting another process's change.
 export const MATCH_RECORD_INTERVAL_MS = 60_000
+// Older failures add prompt length and stored calls without telling the model much more than the latest ones.
+export const FAILED_CALLS_KEPT = 3
 
 function replaceEntry (entries: MemoryEntry[], replacement: MemoryEntry): MemoryEntry[] {
     return entries.map(entry => entry.id === replacement.id ? replacement : entry)
@@ -39,7 +41,7 @@ export class MemoryEntries {
     async remember (expressions: Pick<MemoryEntry, 'matcher' | 'builder'>, explanation: string, firstCall: CelCallVariables): Promise<MemoryEntry> {
         const entries = await this.read()
         const now = new Date()
-        const entry = { id: randomUUID(), ...expressions, confirmations: 1, explanation, firstCall, nonMatchingCalls: [], rememberedAt: now, lastMatchedAt: now }
+        const entry = { id: randomUUID(), ...expressions, confirmations: 1, explanation, firstCall, nonMatchingCalls: [], failedCalls: [], rememberedAt: now, lastMatchedAt: now }
         // Appended, so when concurrent misses learn the same failure, the entry stored first keeps winning the match.
         await this.write([...entries, entry])
         return entry
@@ -50,6 +52,16 @@ export class MemoryEntries {
         const current = entries.find(candidate => candidate.id === entry.id)
         if (current) {
             await this.write(replaceEntry(entries, { ...current, confirmations: current.confirmations + 1 }))
+        }
+    }
+
+    /** Keeps the failed call among the latest {@link FAILED_CALLS_KEPT} and drops the count to 0, so matching calls are confirmed again. */
+    async recordFailure (entry: MemoryEntry, failedCall: FailedCall): Promise<void> {
+        const entries = await this.read()
+        const current = entries.find(candidate => candidate.id === entry.id)
+        if (current) {
+            const failedCalls = [...current.failedCalls, failedCall].slice(-FAILED_CALLS_KEPT)
+            await this.write(replaceEntry(entries, { ...current, confirmations: 0, failedCalls }))
         }
     }
 

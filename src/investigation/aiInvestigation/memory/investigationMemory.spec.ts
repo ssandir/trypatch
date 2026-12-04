@@ -1,7 +1,7 @@
 import { z } from 'zod/v4'
 import { Logger } from '../../../logger'
 import { mockCallTiming } from '../../../test/mockCallTiming'
-import { mockLanguageModel, mockTurn, promptText, type MockGenerateResult } from '../../../test/mockLanguageModel'
+import { mockLanguageModel, mockToolCallTurn, mockTurn, promptText, type MockGenerateResult } from '../../../test/mockLanguageModel'
 import { mockMethodDescriptor } from '../../../test/mockMethodDecoratorContext'
 import type { AiInvestigationOptions, ResolvedOutcome } from '../../../types'
 import { buildInvestigationContext } from '../../investigationContext'
@@ -425,31 +425,63 @@ describe('InvestigationMemory', () => {
         expect(warn).toHaveBeenCalledWith(expect.stringContaining('[ssandir/trypatch] Forgetting a remembered failure whose builder failed: CEL evaluation failed'))
         expect(model.doGenerateCalls).toHaveLength(2)
     })
-    it('should forget a trusted entry whose result tool fails, so the next matching call is investigated', async () => {
-        const model = useTurns(fetchPriceLearningTurn(), learningTurn(0, null))
+    it('should confirm the next matching call once a trusted entry\'s result tool fails, showing it the failure', async () => {
+        const model = useTurns(fetchPriceLearningTurn(), textTurn({ verdict: { type: 'confirm', explanation: 'The page was briefly down' } }))
         const memory = createMemory(1)
-        const resultTools = [fetchPriceTool(() => ({ price: 6 }), throwLayoutChanged)]
+        const resultTools = [fetchPriceTool(() => ({ price: 6 }), throwLayoutChanged, () => ({ price: 7 }))]
 
         await expect(callFailingWith(memory, 429, [{ qty: 3 }], { resultTools })).resolves.toEqual({ price: 6 })
         await expect(callFailingWith(memory, 429, [{ qty: 3 }], { resultTools })).rejects.toThrow('layout changed')
-        await expect(callFailingWith(memory, 429, [{ qty: 3 }], { resultTools })).resolves.toEqual({ price: 0 })
+        await expect(callFailingWith(memory, 429, [{ qty: 3 }], { resultTools })).resolves.toEqual({ price: 7 })
 
-        expect(warn).toHaveBeenCalledWith('[ssandir/trypatch] Forgetting a remembered failure whose result tool fetch_price failed', new Error('layout changed'))
-        expect(model.doGenerateCalls).toHaveLength(2)
-        expect(sources()).toEqual(['investigation', 'memory', 'investigation'])
+        expect(warn).toHaveBeenCalledWith('[ssandir/trypatch] Confirming a remembered failure again, since its result tool fetch_price failed', new Error('layout changed'))
+        expect(promptText(model.doGenerateCalls[1], 'user')).toContain('result tool fetch_price failed with \\"Error: layout changed\\"')
+        expect(sources()).toEqual(['investigation', 'memory', 'memoryConfirmation'])
     })
 
-    it('should forget the entry a learned outcome remembered once its result tool fails', async () => {
-        const model = useTurns(fetchPriceLearningTurn(), learningTurn(0, null))
+    it('should give a call its own learned outcome when another call remembers a matching entry during its turn, and match the earlier entry next', async () => {
+        const tripledPrice = { matcher: 'error.status == 429', builder: builderWithoutSteps('{"type": "result", "result": {"price": args[0].qty * 3.0}}') }
+        const model = useTurns(mockToolCallTurn('wait_for_other_call', {}), learningTurn(6, rateLimitMemory), learningTurn(9, tripledPrice))
+        let reportWaiting = (): void => undefined
+        const waiting = new Promise<void>(resolve => {
+            reportWaiting = resolve
+        })
+        let finishWaiting = (): void => undefined
+        const waitFinished = new Promise<void>(resolve => {
+            finishWaiting = resolve
+        })
+        const investigationTools = [defineTool({
+            name: 'wait_for_other_call',
+            description: 'Holds this learning turn open while another call learns the failure',
+            execute: async () => {
+                reportWaiting()
+                await waitFinished
+                return 'done'
+            },
+        })]
         const memory = createMemory(1)
-        const resultTools = [fetchPriceTool(throwLayoutChanged)]
+
+        const laterLearningCall = callFailingWith(memory, 429, [{ qty: 3 }], { investigationTools })
+        await waiting
+        await expect(callFailingWith(memory, 429, [{ qty: 3 }])).resolves.toEqual({ price: 6 })
+        finishWaiting()
+
+        await expect(laterLearningCall).resolves.toEqual({ price: 9 })
+        await expect(callFailingWith(memory, 429, [{ qty: 4 }])).resolves.toEqual({ price: 8 })
+        expect(model.doGenerateCalls).toHaveLength(3)
+        expect(sources()).toEqual(['investigation', 'investigation', 'memory'])
+    })
+
+    it('should confirm the next matching call once a learned outcome\'s result tool fails', async () => {
+        const model = useTurns(fetchPriceLearningTurn(), textTurn({ verdict: { type: 'confirm', explanation: 'The page was briefly down' } }))
+        const memory = createMemory(1)
+        const resultTools = [fetchPriceTool(throwLayoutChanged, () => ({ price: 7 }))]
 
         await expect(callFailingWith(memory, 429, [{ qty: 3 }], { resultTools })).rejects.toThrow('layout changed')
-        await expect(callFailingWith(memory, 429, [{ qty: 3 }], { resultTools })).resolves.toEqual({ price: 0 })
+        await expect(callFailingWith(memory, 429, [{ qty: 3 }], { resultTools })).resolves.toEqual({ price: 7 })
 
-        expect(warn).toHaveBeenCalledWith('[ssandir/trypatch] Forgetting a remembered failure whose result tool fetch_price failed', new Error('layout changed'))
         expect(model.doGenerateCalls).toHaveLength(2)
-        expect(sources()).toEqual(['investigation', 'investigation'])
+        expect(sources()).toEqual(['investigation', 'memoryConfirmation'])
     })
 
     it('should confirm a matching call while the learned outcome\'s result tool is still running', async () => {
