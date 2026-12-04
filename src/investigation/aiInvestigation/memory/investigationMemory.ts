@@ -35,7 +35,7 @@ export class InvestigationMemory {
         if (entry && this.isTrusted(entry)) {
             const trustedBuilt = await this.runBuilderOrForgetEntry(entry, request)
             if (trustedBuilt) {
-                return await this.resolveOrForget(entry, { outcome: trustedBuilt.outcome, source: 'memory' }, request)
+                return await this.resolveAndUpdateEntry(entry, { outcome: trustedBuilt.outcome, source: 'memory' }, request)
             }
         }
 
@@ -50,7 +50,7 @@ export class InvestigationMemory {
             // Tool steps hold the conversation's limiter slot here, since a confirmation turn shows the model their outcome.
             const built = await this.runBuilderOrForgetEntry(entry, request)
             if (built && this.isTrusted(entry)) {
-                return async () => await this.resolveOrForget(entry, { outcome: built.outcome, source: 'memory' }, request)
+                return async () => await this.resolveAndUpdateEntry(entry, { outcome: built.outcome, source: 'memory' }, request)
             }
             if (built) {
                 return await this.confirmInConversation(conversation, entry, built, request)
@@ -89,7 +89,7 @@ export class InvestigationMemory {
         if (verdict.type === 'confirm') {
             await this.entries.recordConfirmation(entry)
             const confirmedOutcome = { ...built.outcome, explanation: verdict.explanation }
-            return async () => await this.resolveOrForget(entry, { outcome: confirmedOutcome, source: 'memoryConfirmation' }, request)
+            return async () => await this.resolveAndUpdateEntry(entry, { outcome: confirmedOutcome, source: 'memoryConfirmation' }, request)
         }
 
         // Throws CelExpressionError when the adjusted expressions fail their check, which fails this investigation.
@@ -98,7 +98,7 @@ export class InvestigationMemory {
             // Runs before saving, so an adjusted builder that fails for this call fails the investigation and leaves the entry as it was.
             const adjustedBuilt = await runBuilder(adjusted.builder, verdict.explanation, request)
             await this.entries.adjust(entry, adjusted, undefined)
-            return async () => await this.resolveOrForget(entry, { outcome: adjustedBuilt.outcome, source: 'memoryConfirmation' }, request)
+            return async () => await this.resolveAndUpdateEntry(entry, { outcome: adjustedBuilt.outcome, source: 'memoryConfirmation' }, request)
         }
         await this.entries.adjust(entry, adjusted, request.celVariables)
         return await this.learnInConversation(conversation, buildRelearnPrompt(), request)
@@ -109,13 +109,15 @@ export class InvestigationMemory {
         return async () => await this.resolveAndRemember(learned, request)
     }
 
-    private async resolveOrForget<Result> (entry: MemoryEntry, sourcedOutcome: SourcedOutcome, request: OutcomeRequest<Result>): Promise<ResolvedOutcome<Result>> {
+    private async resolveAndUpdateEntry<Result> (entry: MemoryEntry, sourcedOutcome: SourcedOutcome, request: OutcomeRequest<Result>): Promise<ResolvedOutcome<Result>> {
         const resolved = await request.resolveOutcome(sourcedOutcome)
         const { outcome } = sourcedOutcome
         // Error outcomes are the remembered decision and other payloads were checked before reuse, so only a result tool fails here.
         if (resolved.type === 'error' && outcome.type === 'resultTool') {
             this.logger.warn(`Forgetting a remembered failure whose result tool ${outcome.toolName} failed`, resolved.error)
             await this.entries.forget(entry)
+        } else {
+            await this.entries.recordMatch(entry)
         }
         return resolved
     }

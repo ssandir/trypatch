@@ -25,6 +25,8 @@ describe('memoryPrompt', () => {
             explanation: 'Rate limited',
             firstCall: callWithStatus(429),
             nonMatchingCalls: [],
+            rememberedAt: new Date('2026-11-30T10:00:01Z'),
+            lastMatchedAt: new Date('2026-12-02T08:30:00Z'),
         }
         const built: BuiltOutcome = { outcome: { type: 'result', explanation: 'Rate limited', result: { price: 6 } }, stepResults: {} }
 
@@ -35,6 +37,7 @@ describe('memoryPrompt', () => {
             expect(prompt).toContain(`outcomeExpression: '${entry.builder.source.outcomeExpression}'`)
             expect(prompt).toContain('result: { price: 6 }')
             expect(prompt).toContain('status: 429')
+            expect(prompt).toContain('Remembered at 2026-11-30T10:00:01.000Z, last matched a call at 2026-12-02T08:30:00.000Z, confirmed by 1 investigation including the one that learned it.')
             expect(prompt).not.toContain('steps already ran')
             expect(prompt).not.toContain('must not match, numbered')
         })

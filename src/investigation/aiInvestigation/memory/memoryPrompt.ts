@@ -64,6 +64,7 @@ export function buildConfirmationPrompt (entry: MemoryEntry, built: BuiltOutcome
         `Builder:\n${formatForLLM(entry.builder.source)}`,
         ...entry.builder.steps.length > 0 ? [`The builder's steps already ran for this call and returned:\n${formatForLLM(built.stepResults)}`] : [],
         `Builder outcome for this call:\n${formatForLLM(built.outcome)}`,
+        `Remembered at ${entry.rememberedAt.toISOString()}, last matched a call at ${entry.lastMatchedAt.toISOString()}, confirmed by ${entry.confirmations} investigation${entry.confirmations === 1 ? '' : 's'} including the one that learned it.`,
         `First remembered call, for which the builder is correct:\n${formatCall(entry.firstCall)}`,
         ...entry.nonMatchingCalls.length > 0 ? [`Calls the matcher must not match, numbered:\n${entry.nonMatchingCalls.map((nonMatchingCall, index) => `${index + 1}. ${formatCall(nonMatchingCall)}`).join('\n')}`] : [],
         'Answer `confirm` if the builder outcome is correct. Otherwise answer `adjust`: a new matcher that rejects this call if it fails differently, a new builder that produces its correct outcome if it fails the same way, or both; set the one you keep to `null`.',

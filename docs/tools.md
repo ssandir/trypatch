@@ -16,6 +16,7 @@ Tools are created with {@link defineTool} and come in two kinds:
 - The AI can call investigation tools over several turns before it picks an outcome. {@linkcode ClaudeInvestigationConfig.maxToolIterations | maxToolIterations} on the provider config caps the turns, and `timeoutMs` bounds the whole loop.
 - If an investigation tool throws, the error goes back to the AI so it can try something else; the investigation doesn't fail.
 - With redaction on, a tool's input has placeholders restored before it runs, and its output is redacted before the AI sees it. See [Redaction](./redaction.md).
+- With {@linkcode AiInvestigationOptions.memory | memory}, a remembered outcome can call investigation tools again on later calls, with no AI reading their output. See [Memory](./memory.md).
 
 ## Calling `execute`
 

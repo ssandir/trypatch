@@ -12,6 +12,10 @@ export type MemoryEntry = {
     firstCall: CelCallVariables
     /** Calls the matcher accepted but a confirmation found failing differently; every adjusted matcher must reject them. */
     nonMatchingCalls: CelCallVariables[]
+    /** Kept when the entry is adjusted. */
+    rememberedAt: Date
+    /** When a call last used the entry's outcome without its result tool failing; updated at most once a minute. */
+    lastMatchedAt: Date
 }
 
 /**

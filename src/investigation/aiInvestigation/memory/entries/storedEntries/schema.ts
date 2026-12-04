@@ -26,6 +26,8 @@ export const storedEntriesSchema = z.object({
         explanation: z.string(),
         firstCall: storedCallSchema,
         nonMatchingCalls: z.array(storedCallSchema),
+        rememberedAt: z.date(),
+        lastMatchedAt: z.date(),
     })),
 })
 export type StoredEntries = z.infer<typeof storedEntriesSchema>

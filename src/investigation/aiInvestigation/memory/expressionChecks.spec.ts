@@ -77,6 +77,8 @@ describe('expressionChecks', () => {
             explanation: outcome.explanation,
             firstCall: callWith(429, 3),
             nonMatchingCalls: [callWith(503, 3)],
+            rememberedAt: new Date('2026-11-30T10:00:00Z'),
+            lastMatchedAt: new Date('2026-11-30T10:00:00Z'),
         }
 
         const regionalBuilder = builderWithoutSteps('{"type": "result", "result": {"price": error.status == 404 ? 0.0 : args[0].qty * 2.0}}')

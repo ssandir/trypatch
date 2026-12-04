@@ -7,6 +7,9 @@ import type { InvestigationMemoryStore, MemoryEntry } from './types'
 
 const STORE_KEY_PREFIX = 'trypatch:memory:'
 
+// Trusted reuses otherwise wrote the whole namespace on every matching call, widening the window for overwriting another process's change.
+export const MATCH_RECORD_INTERVAL_MS = 60_000
+
 function replaceEntry (entries: MemoryEntry[], replacement: MemoryEntry): MemoryEntry[] {
     return entries.map(entry => entry.id === replacement.id ? replacement : entry)
 }
@@ -39,7 +42,8 @@ export class MemoryEntries {
         if (findMatchingEntry(entries, firstCall)) {
             return
         }
-        await this.write([...entries, { id: randomUUID(), ...expressions, confirmations: 1, explanation, firstCall, nonMatchingCalls: [] }])
+        const now = new Date()
+        await this.write([...entries, { id: randomUUID(), ...expressions, confirmations: 1, explanation, firstCall, nonMatchingCalls: [], rememberedAt: now, lastMatchedAt: now }])
     }
 
     async recordConfirmation (entry: MemoryEntry): Promise<void> {
@@ -47,6 +51,23 @@ export class MemoryEntries {
         const current = entries.find(candidate => candidate.id === entry.id)
         if (current) {
             await this.write(replaceEntry(entries, { ...current, confirmations: current.confirmations + 1 }))
+        }
+    }
+
+    /** Records that the entry's outcome was used unless `entry.lastMatchedAt` is under {@link MATCH_RECORD_INTERVAL_MS} old; logs a failed write instead of throwing. */
+    async recordMatch (entry: MemoryEntry): Promise<void> {
+        if (Date.now() - entry.lastMatchedAt.getTime() < MATCH_RECORD_INTERVAL_MS) {
+            return
+        }
+        try {
+            const entries = await this.read()
+            const current = entries.find(candidate => candidate.id === entry.id)
+            if (current) {
+                await this.write(replaceEntry(entries, { ...current, lastMatchedAt: new Date() }))
+            }
+        } catch (error) {
+            // Only bookkeeping, so it mustn't discard the outcome the entry built.
+            this.logger.warn(`Couldn't record when a remembered failure last matched under ${this.storeKey}`, error)
         }
     }
 

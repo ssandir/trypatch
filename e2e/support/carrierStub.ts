@@ -59,6 +59,11 @@ async function readJson (request: import('node:http').IncomingMessage): Promise<
     return JSON.parse(Buffer.concat(chunks).toString('utf8'))
 }
 
+// The throttle runs on the monotonic clock that timers (and so the wait tool) use: the wall clock can be adjusted
+// mid-run (WSL syncs it), which once made an 8-second wait look 34 ms short. The margin covers timers firing up to a
+// millisecond early.
+const TIMER_MARGIN_MS = 50
+
 export async function startCarrierStub (expectedApiKey: string, expectedAccessToken: string, apmLog: ApmEntry[]): Promise<CarrierStub> {
     const served: Record<string, unknown>[] = []
     let throttledUntil = 0
@@ -95,8 +100,9 @@ export async function startCarrierStub (expectedApiKey: string, expectedAccessTo
             return
         }
 
-        if (Date.now() < throttledUntil) {
-            const retryAfterSeconds = Math.ceil((throttledUntil - Date.now()) / 1000)
+        const throttledForMs = throttledUntil - performance.now()
+        if (throttledForMs > TIMER_MARGIN_MS) {
+            const retryAfterSeconds = Math.ceil(throttledForMs / 1000)
             respond(503, { error: 'service_unavailable', message: 'Quote service is temporarily overloaded' }, { 'retry-after': String(retryAfterSeconds) })
             return
         }
@@ -117,7 +123,7 @@ export async function startCarrierStub (expectedApiKey: string, expectedAccessTo
         baseUrl,
         served,
         throttle: (seconds) => {
-            throttledUntil = Date.now() + seconds * 1000
+            throttledUntil = performance.now() + seconds * 1000
         },
         close: async () => await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())),
     }

@@ -10,6 +10,7 @@ import { runAiInvestigation } from '../runAiInvestigation'
 import { defineTool } from '../tools'
 import type { InvestigationLimiterLike } from '../limiter'
 import { TEST_CEL_EXPRESSION_TOOL_NAME } from '../tools/builtin'
+import { MATCH_RECORD_INTERVAL_MS } from './entries/memoryEntries'
 import { InvestigationMemory } from './investigationMemory'
 import type { LearnedExpressions } from './memorySchema'
 import type { InvestigationMemoryOptions } from './types'
@@ -97,6 +98,7 @@ describe('InvestigationMemory', () => {
     }
 
     afterEach(() => {
+        jest.useRealTimers()
         jest.clearAllMocks()
     })
 
@@ -337,6 +339,42 @@ describe('InvestigationMemory', () => {
 
         expect([...values.keys()]).toEqual(['trypatch:memory:pricing'])
         expect(model.doGenerateCalls).toHaveLength(1)
+        expect(sources()).toEqual(['investigation', 'memory'])
+    })
+
+    it('should show a confirmation when the entry\'s outcome was last used, by an earlier confirmation too', async () => {
+        const rememberedAt = new Date('2026-12-01T10:00:00Z')
+        const confirmedAt = new Date(rememberedAt.getTime() + MATCH_RECORD_INTERVAL_MS)
+        jest.useFakeTimers({ now: rememberedAt, doNotFake: ['queueMicrotask', 'nextTick'] })
+        const confirmTurn = textTurn({ verdict: { type: 'confirm', explanation: 'Same rate limit' } })
+        const model = useTurns(learningTurn(6, rateLimitMemory), confirmTurn, confirmTurn)
+        const memory = createMemory(3)
+
+        await callFailingWith(memory, 429, [{ qty: 3 }])
+        jest.setSystemTime(confirmedAt)
+        await callFailingWith(memory, 429, [{ qty: 5 }])
+        await callFailingWith(memory, 429, [{ qty: 7 }])
+
+        expect(promptText(model.doGenerateCalls[1], 'user')).toContain(`Remembered at ${rememberedAt.toISOString()}, last matched a call at ${rememberedAt.toISOString()}`)
+        expect(promptText(model.doGenerateCalls[2], 'user')).toContain(`last matched a call at ${confirmedAt.toISOString()}`)
+    })
+
+    it('should still return a trusted outcome when recording its reuse fails to write', async () => {
+        const values = new Map<string, string>()
+        const store = {
+            get: (key: string) => Promise.resolve(values.get(key)),
+            set: jest.fn((key: string, value: string) => Promise.resolve(values.set(key, value))),
+        }
+        useTurns(learningTurn(6, rateLimitMemory))
+        const memory = createMemory(1, { store, namespace: 'pricing' })
+        await callFailingWith(memory, 429, [{ qty: 3 }])
+        store.set.mockRejectedValue(new Error('Store unavailable'))
+        jest.useFakeTimers({ now: Date.now() + MATCH_RECORD_INTERVAL_MS, doNotFake: ['queueMicrotask', 'nextTick'] })
+
+        await expect(callFailingWith(memory, 429, [{ qty: 5 }])).resolves.toEqual({ price: 10 })
+
+        expect(store.set).toHaveBeenCalledTimes(2)
+        expect(warn).toHaveBeenCalledWith('[ssandir/trypatch] Couldn\'t record when a remembered failure last matched under trypatch:memory:pricing', expect.any(Error))
         expect(sources()).toEqual(['investigation', 'memory'])
     })
 

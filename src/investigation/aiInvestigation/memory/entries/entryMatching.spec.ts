@@ -22,6 +22,8 @@ describe('findMatchingEntry', () => {
             explanation: 'Rate limited',
             firstCall: call,
             nonMatchingCalls: [],
+            rememberedAt: new Date('2026-11-30T10:00:00Z'),
+            lastMatchedAt: new Date('2026-11-30T10:00:00Z'),
         }
     }
 
