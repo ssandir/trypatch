@@ -4,7 +4,7 @@ import { currencyClient, pricingClient, redisQuota, reportClient, type Report } 
 
 // #region limiter
 const investigationProvider = { provider: 'openai', apiKey: process.env.OPENAI_API_KEY! } as const
-const pricingLimiter = new InvestigationLimiter({ maxConcurrent: 2, maxPerMinute: 20 })
+const pricingLimiter = new InvestigationLimiter({ maxConcurrent: 2, maxPerMinute: 20, waitForFreeSlot: false })
 
 export class PricingService {
     @trypatch({ aiInvestigation: { resultSchema: QuoteSchema, investigationProvider, limiter: pricingLimiter } })
@@ -19,7 +19,7 @@ export class PricingService {
 }
 
 export class ReportService {
-    @trypatch({ aiInvestigation: { investigationProvider, limiter: new InvestigationLimiter({ maxConcurrent: 1 }) } })
+    @trypatch({ aiInvestigation: { investigationProvider, limiter: new InvestigationLimiter({ maxConcurrent: 1, maxWaitMs: 5 * 60_000 }) } })
     async generate (reportId: string): Promise<Report> {
         return await reportClient.generate(reportId)
     }
