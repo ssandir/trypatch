@@ -13,7 +13,7 @@ const CEL_GUIDE = [
     '- Numbers from the call are doubles: write `args[0].qty * 2.0`, not `* 2`. Comparisons such as `error.status == 429` work either way.',
     '- Check that a field exists with `"code" in error`; `has()` only works on a bound name, e.g. `cel.bind(order, args[0], has(order.coupon))`. Reading a missing field fails.',
     '- `matches()` takes JavaScript regular expression syntax without flags: write `[Tt]imeout`, not `(?i)timeout`.',
-    '- Available: `&&`, `||`, `!`, `?:`, `in`, `size()`, `contains()`, `startsWith()`, `endsWith()`, `lowerAscii()`, `split()`, `trim()`, `int()`, `double()`, `string()`, and the macros `exists`, `all`, `map`, `filter`. There are no loops or assignments.',
+    '- Available: `&&`, `||`, `!`, `?:`, `in`, `size()`, `contains()`, `startsWith()`, `endsWith()`, `lowerAscii()`, `split()`, `trim()`, `int()`, `double()`, `string()`, `parseJson()` (JSON text to data, numbers as doubles), and the macros `exists`, `all`, `map`, `filter`. There are no loops or assignments.',
     '- A builder writes the outcome as a map with quoted keys, e.g. `{"type": "result", "result": {"price": args[0].qty * 2.0}}`.',
 ].join('\n')
 

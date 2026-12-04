@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
-import { CelExpressionError, compileCelBuilder, compileCelMatcher, type CompiledCelExpression } from '../cel'
+import { CelExpressionError, compileCelBuilder, compileCelMatcher, type CelBuilderVariables, type CelCallVariables, type CompiledCelExpression } from '../cel'
 import { parseOutcomePayload, parseProviderOutcome, type InvestigationOutcome } from '../outcomeSchema'
 import type { LearnedExpressions } from './memorySchema'
 import type { MemoryEntry } from './entries'
@@ -9,12 +9,17 @@ function messageFromThrownValue (thrown: unknown): string {
     return thrown instanceof Error ? thrown.message : String(thrown)
 }
 
+// A builder is a single expression, so no steps ran before it.
+function withNoStepResults (celVariables: CelCallVariables): CelBuilderVariables {
+    return { ...celVariables, steps: {} }
+}
+
 /**
  * Evaluates a builder for the call and validates the result as an outcome whose payload fits the method's schemas;
  * throws {@link CelExpressionError} when it doesn't.
  */
-export function buildOutcome (builder: CompiledCelExpression<unknown>, explanation: string, outcomeCheckContext: OutcomeCheckContext): InvestigationOutcome {
-    const built = builder.evaluate(outcomeCheckContext.celVariables)
+export function buildOutcome (builder: CompiledCelExpression<unknown, CelBuilderVariables>, explanation: string, outcomeCheckContext: OutcomeCheckContext): InvestigationOutcome {
+    const built = builder.evaluate(withNoStepResults(outcomeCheckContext.celVariables))
     if (typeof built !== 'object' || built === null || Array.isArray(built)) {
         throw new CelExpressionError('The builder must return the outcome as a map, e.g. {"type": "result", "result": ...}.')
     }
@@ -67,7 +72,8 @@ export function compileAdjustedExpressions (
     if (stillMatchedIndex !== -1) {
         throw new CelExpressionError(`The adjusted matcher returns true for call ${stillMatchedIndex + 1} the matcher must not match; it must be false for it.`)
     }
-    if (!isDeepStrictEqual(builder.evaluate(entry.firstCall), entry.builder.evaluate(entry.firstCall))) {
+    const firstCall = withNoStepResults(entry.firstCall)
+    if (!isDeepStrictEqual(builder.evaluate(firstCall), entry.builder.evaluate(firstCall))) {
         throw new CelExpressionError('The adjusted builder changes the outcome for the first remembered call; it must keep it.')
     }
     const acceptsCurrentCall = matcher.evaluate(outcomeCheckContext.celVariables)

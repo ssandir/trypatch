@@ -1,9 +1,9 @@
-import type { CelCallVariables, CompiledCelExpression } from '../../cel'
+import type { CelBuilderVariables, CelCallVariables, CompiledCelExpression } from '../../cel'
 
 export type MemoryEntry = {
     id: string
     matcher: CompiledCelExpression<boolean>
-    builder: CompiledCelExpression<unknown>
+    builder: CompiledCelExpression<unknown, CelBuilderVariables>
     /** Investigations that agreed with the builder, the learning one included. */
     confirmations: number
     /** From the investigation that learned the entry; outcomes from memory reuse it. */

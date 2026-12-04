@@ -14,14 +14,14 @@ function convertDataProperties (value: object, ancestors: Set<object>): Record<s
     for (const key of ownKeysToConvert(value)) {
         const descriptor = Object.getOwnPropertyDescriptor(value, key)
         if (descriptor && 'value' in descriptor && descriptor.value !== undefined && typeof descriptor.value !== 'function') {
-            converted[key] = convertToCelValue(descriptor.value, ancestors)
+            converted[key] = convertBelowAncestors(descriptor.value, ancestors)
         }
     }
     return converted
 }
 
 // `ancestors` holds the values on the current path, so a cycle becomes `null` but a value shared by two arguments doesn't.
-function convertToCelValue (value: unknown, ancestors: Set<object>): unknown {
+function convertBelowAncestors (value: unknown, ancestors: Set<object>): unknown {
     if (value === undefined || typeof value === 'function' || typeof value === 'symbol') {
         return null
     }
@@ -35,7 +35,7 @@ function convertToCelValue (value: unknown, ancestors: Set<object>): unknown {
 
     ancestors.add(value)
     try {
-        const convertItem = (item: unknown): unknown => convertToCelValue(item, ancestors)
+        const convertItem = (item: unknown): unknown => convertBelowAncestors(item, ancestors)
         if (Array.isArray(value)) {
             return value.map(convertItem)
         }
@@ -52,14 +52,18 @@ function convertToCelValue (value: unknown, ancestors: Set<object>): unknown {
 }
 
 /**
- * CEL only reads plain data, so errors and class instances become maps of their own data properties; getters,
- * proxies and methods are skipped because running them would run application code.
+ * Converts a value to plain data CEL can read: errors and class instances become maps of their own data properties;
+ * getters, proxies and methods are skipped because running them would run application code.
  */
+export function convertToCelValue (value: unknown): unknown {
+    return convertBelowAncestors(value, new Set())
+}
+
+/** The call's variables, with the error and the sanitized args converted by {@link convertToCelValue}. */
 export function buildCelCallVariables (ctx: InvestigationContext, sanitizedArgs: unknown[]): CelCallVariables {
-    const ancestors = new Set<object>()
     return {
-        error: convertToCelValue(ctx.error, ancestors),
-        args: sanitizedArgs.map(arg => convertToCelValue(arg, ancestors)),
+        error: convertToCelValue(ctx.error),
+        args: sanitizedArgs.map(convertToCelValue),
         methodName: ctx.methodName,
         methodMetadata: ctx.methodMetadata,
         timing: ctx.timing,
