@@ -56,7 +56,7 @@ export async function runAiInvestigation<S extends Schema, C> (
     const celVariables = memory ? buildCelCallVariables(ctx, sanitizedArgs) : undefined
     const conversationRunner = new ConversationRunner(investigationProvider, prompts.systemPrompt, limiter, {
         investigationTools: createInvestigationToolbox({
-            callContext: { error: ctx.error, args: sanitizedArgs },
+            sanitizedFailedCall: { error: ctx.error, args: sanitizedArgs },
             celVariables,
             investigationTools,
             allowSafeToolbox: investigationBehavior.allowSafeToolbox,

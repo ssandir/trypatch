@@ -70,9 +70,9 @@ export function compileAdjustedExpressions (
     if (!isDeepStrictEqual(builder.evaluate(entry.firstCall), entry.builder.evaluate(entry.firstCall))) {
         throw new CelExpressionError('The adjusted builder changes the outcome for the first remembered call; it must keep it.')
     }
-    const matchesCall = matcher.evaluate(outcomeCheckContext.celVariables)
-    if (matchesCall) {
+    const acceptsCurrentCall = matcher.evaluate(outcomeCheckContext.celVariables)
+    if (acceptsCurrentCall) {
         buildOutcome(builder, entry.explanation, outcomeCheckContext)
     }
-    return { matcher, builder, matchesCall }
+    return { matcher, builder, acceptsCurrentCall }
 }

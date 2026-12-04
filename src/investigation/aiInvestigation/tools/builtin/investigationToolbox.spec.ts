@@ -5,8 +5,8 @@ import { createInvestigationToolbox } from './investigationToolbox'
 import { createSafeToolbox } from './safeToolbox'
 
 describe('createInvestigationToolbox', () => {
-    const callContext = { error: new Error('boom'), args: [] }
-    const safeToolboxNames = createSafeToolbox(callContext).map(tool => tool.name)
+    const sanitizedFailedCall = { error: new Error('boom'), args: [] }
+    const safeToolboxNames = createSafeToolbox(sanitizedFailedCall).map(tool => tool.name)
     const celVariables: CelCallVariables = {
         error: { name: 'Error', message: 'boom' },
         args: [],
@@ -22,7 +22,7 @@ describe('createInvestigationToolbox', () => {
     })
 
     function toolNames (options: Partial<Parameters<typeof createInvestigationToolbox>[0]>): string[] {
-        return createInvestigationToolbox({ callContext, celVariables: undefined, investigationTools: [lookupTool], allowSafeToolbox: undefined, ...options })
+        return createInvestigationToolbox({ sanitizedFailedCall, celVariables: undefined, investigationTools: [lookupTool], allowSafeToolbox: undefined, ...options })
             .map(tool => tool.name)
     }
 

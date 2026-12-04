@@ -7,7 +7,7 @@ import { buildExpressionRetryPrompt } from './memoryPrompt'
 import { parseLearningResponse, withLearnedExpressions } from './memorySchema'
 import type { LearnedExpressions, LearningResponse } from './memorySchema'
 import type { MemoryEntry } from './entries'
-import type { LearningResult, OutcomeRequest } from './types'
+import type { LearnedOutcome, OutcomeRequest } from './types'
 
 async function sendLearningTurn (conversation: LanguageModelConversation, userPrompt: string, request: OutcomeRequest): Promise<LearningResponse> {
     const response = await conversation.send(userPrompt, withLearnedExpressions(request.outcomeSchema))
@@ -59,7 +59,7 @@ export async function investigateAndLearn (
     request: OutcomeRequest,
     expressionRetries: number,
     logger: Logger | undefined,
-): Promise<LearningResult> {
+): Promise<LearnedOutcome> {
     const { outcome, memory } = await sendLearningTurn(conversation, userPrompt, request)
     // An outcome that doesn't fit the method's schemas fails as this call's error; no expressions can make it worth reusing.
     if (!payloadFitsSchemas(outcome, request)) {

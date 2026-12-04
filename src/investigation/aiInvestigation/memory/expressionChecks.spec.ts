@@ -64,8 +64,8 @@ describe('expressionChecks', () => {
             ['a builder for a call it still matches', { matcher: null, builder: regionalBuilder }, true],
             ['a matcher that stops matching this call', { matcher: 'error.status == 429', builder: null }, false],
             ['both, widening the matcher to this call', { matcher: 'error.status == 429 || error.status == 404', builder: regionalBuilder }, true],
-        ])('should accept %s', (_label, sources, matchesCall) => {
-            expect(compileAdjustedExpressions(sources, entry, contextFor(callWith(404, 3))).matchesCall).toBe(matchesCall)
+        ])('should accept %s', (_label, sources, acceptsCurrentCall) => {
+            expect(compileAdjustedExpressions(sources, entry, contextFor(callWith(404, 3))).acceptsCurrentCall).toBe(acceptsCurrentCall)
         })
 
         it.each([

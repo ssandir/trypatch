@@ -1,9 +1,9 @@
 import type { InvestigationTool } from '../../../../../types'
 import { decodeTool, encodeTool } from './encoding'
 import { createReadCallContextTool } from './readCallContext'
-import type { CallContext } from './types'
+import type { SanitizedFailedCall } from './types'
 import { waitTool } from './wait'
 
-export function createSafeToolbox (callContext: CallContext): InvestigationTool[] {
-    return [waitTool, createReadCallContextTool(callContext), decodeTool, encodeTool]
+export function createSafeToolbox (sanitizedFailedCall: SanitizedFailedCall): InvestigationTool[] {
+    return [waitTool, createReadCallContextTool(sanitizedFailedCall), decodeTool, encodeTool]
 }

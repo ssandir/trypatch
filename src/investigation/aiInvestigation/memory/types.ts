@@ -33,8 +33,7 @@ export type InvestigationMemoryOptions = {
     namespace?: string
 }
 
-/** {@link InvestigationMemoryOptions} with every default filled in. */
-export type ResolvedMemoryOptions = Required<InvestigationMemoryOptions>
+export type MemoryOptionsWithDefaults = Required<InvestigationMemoryOptions>
 
 /** A failed call and what memory needs to resolve its outcome: the call's data, the investigation prompt and schemas, model conversations and outcome resolution. */
 export type OutcomeRequest<Result = unknown> = {
@@ -54,13 +53,12 @@ export type OutcomeRequest<Result = unknown> = {
 /** What the expression checks need from a call to validate a builder's outcome. */
 export type OutcomeCheckContext = Pick<OutcomeRequest, 'celVariables' | 'outcomeEnvelopeSchema' | 'payloadSchemas'>
 
-export type LearningResult = {
+export type LearnedOutcome = {
     outcome: InvestigationOutcome
     /** `undefined` when the model declined to remember the failure or its expressions kept failing their check. */
     expressions: Pick<MemoryEntry, 'matcher' | 'builder'> | undefined
 }
 
 export type AdjustedExpressions = Pick<MemoryEntry, 'matcher' | 'builder'> & {
-    /** Whether the adjusted matcher still accepts the current call, which then gets the adjusted builder's outcome. */
-    matchesCall: boolean
+    acceptsCurrentCall: boolean
 }

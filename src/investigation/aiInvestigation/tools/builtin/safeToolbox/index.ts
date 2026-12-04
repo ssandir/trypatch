@@ -1,2 +1,2 @@
 export { createSafeToolbox } from './safeToolbox'
-export type { CallContext } from './types'
+export type { SanitizedFailedCall } from './types'

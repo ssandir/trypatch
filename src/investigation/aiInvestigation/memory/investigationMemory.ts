@@ -8,25 +8,25 @@ import { buildOutcome, compileAdjustedExpressions } from './expressionChecks'
 import { investigateAndLearn } from './learnEntry'
 import { buildConfirmationPrompt, buildLearningInstructions, buildRelearnPrompt } from './memoryPrompt'
 import { confirmationSchema, parseConfirmationVerdict } from './memorySchema'
-import { resolveMemoryOptions } from './memoryOptions'
-import type { InvestigationMemoryOptions, LearningResult, OutcomeRequest, ResolvedMemoryOptions } from './types'
+import { fillMemoryOptionDefaults } from './memoryOptions'
+import type { InvestigationMemoryOptions, LearnedOutcome, OutcomeRequest, MemoryOptionsWithDefaults } from './types'
 
 type ConfirmationTurnResult
     = | { type: 'entryStillMatches', sourcedOutcome: SourcedOutcome }
-        | { type: 'entryStoppedMatching', newFailure: LearningResult }
+        | { type: 'entryStoppedMatching', newFailure: LearnedOutcome }
 
 /**
  * Decides and resolves one decorated method's failed calls; {@link MemoryEntries} makes every change to what's remembered.
  * Outcomes are resolved only after their conversation closes, so a result tool never holds a limiter slot.
  */
 export class InvestigationMemory {
-    private readonly options: ResolvedMemoryOptions
+    private readonly options: MemoryOptionsWithDefaults
     private readonly entries: MemoryEntries
     // Running confirmations by entry id, so other calls an entry matches wait for its verdict instead of asking again.
     private readonly runningConfirmations = new Map<string, Promise<unknown>>()
 
     constructor (options: InvestigationMemoryOptions, private readonly logger: Logger) {
-        this.options = resolveMemoryOptions(options)
+        this.options = fillMemoryOptionDefaults(options)
         this.entries = new MemoryEntries(this.options.store, this.options.namespace, this.options.maxNonMatchingCalls, logger)
     }
 
@@ -82,7 +82,7 @@ export class InvestigationMemory {
         return resolved
     }
 
-    private async resolveAndRemember<Result> ({ outcome, expressions }: LearningResult, request: OutcomeRequest<Result>): Promise<ResolvedOutcome<Result>> {
+    private async resolveAndRemember<Result> ({ outcome, expressions }: LearnedOutcome, request: OutcomeRequest<Result>): Promise<ResolvedOutcome<Result>> {
         const resolved = await request.resolveOutcome({ outcome, source: 'investigation' })
         // A learned outcome whose result tool failed would be forgotten on its first reuse, so it isn't stored.
         if (expressions && !(resolved.type === 'error' && outcome.type === 'resultTool')) {
@@ -124,7 +124,7 @@ export class InvestigationMemory {
 
         // Throws CelExpressionError when the adjusted expressions fail their check, which fails this investigation.
         const adjusted = compileAdjustedExpressions(verdict, entry, request)
-        if (adjusted.matchesCall) {
+        if (adjusted.acceptsCurrentCall) {
             await this.entries.adjust(entry, adjusted, undefined)
             return { type: 'entryStillMatches', sourcedOutcome: { outcome: buildOutcome(adjusted.builder, verdict.explanation, request), source: 'memoryConfirmation' } }
         }

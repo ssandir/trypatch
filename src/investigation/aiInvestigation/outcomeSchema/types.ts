@@ -34,7 +34,6 @@ export type InvestigationOutcome
         | InvestigationUncertainOutcome
         | InvestigationNoApplicableOutcome
 
-/** An outcome and where it came from. */
 export type SourcedOutcome = {
     outcome: InvestigationOutcome
     source: OutcomeSource

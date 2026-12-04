@@ -51,7 +51,6 @@ export function buildOutcomeSchema<C> ({
     } as const satisfies JSONSchema
 }
 
-/** The JSON Schema {@link buildOutcomeSchema} and {@link buildOutcomeEnvelopeSchema} return. */
 export type OutcomeSchema = ReturnType<typeof buildOutcomeSchema>
 
 const ANY_PAYLOAD = {} as const satisfies JSONSchema
