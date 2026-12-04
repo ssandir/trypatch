@@ -204,7 +204,7 @@ describe('InvestigationMemory', () => {
             expect(sources()).toEqual(['investigation', 'memory'])
         })
 
-        it('should set the entry aside when the tool fails and show it to the investigation of the call', async () => {
+        it('should mark the entry failed when the tool fails and show it to the investigation of the call', async () => {
             const model = useTurns(learningTurn(6, discountMemory), learningTurn(0, null))
             const investigationTools = [lookupDiscountTool(() => {
                 throw new Error('discount service down')
@@ -214,7 +214,7 @@ describe('InvestigationMemory', () => {
             await callFailingWith(memory, 429, [{ qty: 3 }], { investigationTools })
             await expect(callFailingWith(memory, 429, [{ qty: 5 }], { investigationTools })).resolves.toEqual({ price: 0 })
 
-            expect(warn).toHaveBeenCalledWith(expect.stringContaining('No longer reusing a remembered failure whose builder failed: Step "discount" calling lookup_discount failed'))
+            expect(warn).toHaveBeenCalledWith(expect.stringContaining('Memory entry is now a failed entry, since its builder failed: Step "discount" calling lookup_discount failed'))
             expect(promptText(model.doGenerateCalls[1], 'user')).toContain('Memory written earlier for calls like this one failed and is no longer used.')
             expect(promptText(model.doGenerateCalls[1], 'user')).toContain('Its builder failed at')
             expect(model.doGenerateCalls).toHaveLength(2)
@@ -293,7 +293,7 @@ describe('InvestigationMemory', () => {
             expect(sources()).toEqual(['investigation', 'memoryConfirmation'])
         })
 
-        it('should set aside an entry whose builder fails and learn in the slot it already holds', async () => {
+        it('should mark an entry failed when its builder fails and learn in the slot it already holds', async () => {
             const model = useTurns(learningTurn(6, rateLimitMemory), learningTurn(0, null))
 
             const { waitingCall, limiterRuns } = await callWaitingWhileAnotherLearns(createMemory(1), [{}])
@@ -301,7 +301,7 @@ describe('InvestigationMemory', () => {
             await expect(waitingCall).resolves.toEqual({ price: 0 })
             expect(model.doGenerateCalls).toHaveLength(2)
             expect(limiterRuns).toBe(2)
-            expect(warn).toHaveBeenCalledWith(expect.stringContaining('[ssandir/trypatch] No longer reusing a remembered failure whose builder failed'))
+            expect(warn).toHaveBeenCalledWith(expect.stringContaining('[ssandir/trypatch] Memory entry is now a failed entry, since its builder failed'))
             expect(sources()).toEqual(['investigation', 'investigation'])
         })
     })
@@ -393,14 +393,14 @@ describe('InvestigationMemory', () => {
         expect(model.doGenerateCalls).toHaveLength(4)
     })
 
-    it('should set aside a trusted entry whose payload stops fitting resultSchema and investigate the call instead', async () => {
+    it('should mark a trusted entry failed when its payload stops fitting resultSchema and investigate the call instead', async () => {
         const model = useTurns(learningTurn(6, { matcher: 'error.status == 429', builder: builderWithoutSteps('{"type": "result", "result": {"price": args[0].price}}') }), learningTurn(0, null))
         const memory = createMemory(1)
 
         await callFailingWith(memory, 429, [{ price: 6 }])
         await expect(callFailingWith(memory, 429, [{ price: 'six' }])).resolves.toEqual({ price: 0 })
 
-        expect(warn).toHaveBeenCalledWith(expect.stringContaining('[ssandir/trypatch] No longer reusing a remembered failure whose builder failed: The builder\'s result is not a valid outcome'))
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('[ssandir/trypatch] Memory entry is now a failed entry, since its builder failed: The builder\'s result is not a valid outcome'))
         expect(model.doGenerateCalls).toHaveLength(2)
     })
 
@@ -417,17 +417,17 @@ describe('InvestigationMemory', () => {
         expect(model.doGenerateCalls).toHaveLength(2)
     })
 
-    it('should set aside an entry whose builder fails and investigate the call instead', async () => {
+    it('should mark an entry failed when its builder fails and investigate the call instead', async () => {
         const model = useTurns(learningTurn(6, rateLimitMemory), learningTurn(0, null))
         const memory = createMemory(1)
 
         await callFailingWith(memory, 429, [{ qty: 3 }])
         await expect(callFailingWith(memory, 429, [{}])).resolves.toEqual({ price: 0 })
 
-        expect(warn).toHaveBeenCalledWith(expect.stringContaining('[ssandir/trypatch] No longer reusing a remembered failure whose builder failed: CEL evaluation failed'))
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('[ssandir/trypatch] Memory entry is now a failed entry, since its builder failed: CEL evaluation failed'))
         expect(model.doGenerateCalls).toHaveLength(2)
     })
-    it('should set aside a trusted entry whose result tool fails, and show it to the investigation of the next matching call', async () => {
+    it('should mark a trusted entry failed when its result tool fails, and show it to the investigation of the next matching call', async () => {
         const model = useTurns(fetchPriceLearningTurn(), learningTurn(0, null))
         const memory = createMemory(1)
         const resultTools = [fetchPriceTool(() => ({ price: 6 }), throwLayoutChanged)]
@@ -436,10 +436,43 @@ describe('InvestigationMemory', () => {
         await expect(callFailingWith(memory, 429, [{ qty: 3 }], { resultTools })).rejects.toThrow('layout changed')
         await expect(callFailingWith(memory, 429, [{ qty: 3 }], { resultTools })).resolves.toEqual({ price: 0 })
 
-        expect(warn).toHaveBeenCalledWith('[ssandir/trypatch] No longer reusing a remembered failure whose result tool fetch_price failed', new Error('layout changed'))
+        expect(warn).toHaveBeenCalledWith('[ssandir/trypatch] Memory entry is now a failed entry, since its result tool fetch_price failed', new Error('layout changed'))
         expect(promptText(model.doGenerateCalls[1], 'user')).toContain('The result tool fetch_price in its outcome failed at')
         expect(model.doGenerateCalls).toHaveLength(2)
         expect(sources()).toEqual(['investigation', 'memory', 'investigation'])
+    })
+
+    describe('when the earliest matching entry\'s builder fails and a later entry matches the call too', () => {
+        const quantityMemory = { matcher: 'error.status == 429 && "qty" in args[0]', builder: priceBuilder }
+        const listedPriceMemory = { matcher: 'error.status == 429', builder: builderWithoutSteps('{"type": "result", "result": {"price": "price" in args[0] ? args[0].price : 7.0}}') }
+
+        it('should use a trusted later entry without a limiter slot or a provider call', async () => {
+            const model = useTurns(learningTurn(6, quantityMemory), learningTurn(5, listedPriceMemory))
+            const limiter: InvestigationLimiterLike = { run: jest.fn(async task => await task()) }
+            const memory = createMemory(1)
+
+            await callFailingWith(memory, 429, [{ qty: 3 }], { limiter })
+            await callFailingWith(memory, 429, [{ price: 5 }], { limiter })
+            await expect(callFailingWith(memory, 429, [{ qty: 'three' }], { limiter })).resolves.toEqual({ price: 7 })
+
+            expect(limiter.run).toHaveBeenCalledTimes(2)
+            expect(warn).toHaveBeenCalledWith(expect.stringContaining('[ssandir/trypatch] Memory entry is now a failed entry, since its builder failed'))
+            expect(model.doGenerateCalls).toHaveLength(2)
+            expect(sources()).toEqual(['investigation', 'investigation', 'memory'])
+        })
+
+        it('should confirm an untrusted later entry, showing the failed one', async () => {
+            const model = useTurns(learningTurn(6, quantityMemory), learningTurn(5, listedPriceMemory), textTurn({ verdict: { type: 'confirm', explanation: 'Same rate limit' } }))
+            const memory = createMemory(2)
+
+            await callFailingWith(memory, 429, [{ qty: 3 }])
+            await callFailingWith(memory, 429, [{ price: 5 }])
+            await expect(callFailingWith(memory, 429, [{ qty: 'three' }])).resolves.toEqual({ price: 7 })
+
+            expect(promptText(model.doGenerateCalls[2], 'user')).toContain('Matcher: error.status == 429\\n')
+            expect(promptText(model.doGenerateCalls[2], 'user')).toContain('Its builder failed at')
+            expect(sources()).toEqual(['investigation', 'investigation', 'memoryConfirmation'])
+        })
     })
 
     it('should keep a failed entry after a new entry is learned for its calls, and show both once that one fails too', async () => {
@@ -492,7 +525,7 @@ describe('InvestigationMemory', () => {
         expect(sources()).toEqual(['investigation', 'investigation', 'memory'])
     })
 
-    it('should set aside the entry a learned outcome remembered once its result tool fails', async () => {
+    it('should mark the entry a learned outcome remembered failed once its result tool fails', async () => {
         const model = useTurns(fetchPriceLearningTurn(), learningTurn(0, null))
         const memory = createMemory(1)
         const resultTools = [fetchPriceTool(throwLayoutChanged)]
@@ -500,7 +533,7 @@ describe('InvestigationMemory', () => {
         await expect(callFailingWith(memory, 429, [{ qty: 3 }], { resultTools })).rejects.toThrow('layout changed')
         await expect(callFailingWith(memory, 429, [{ qty: 3 }], { resultTools })).resolves.toEqual({ price: 0 })
 
-        expect(warn).toHaveBeenCalledWith('[ssandir/trypatch] No longer reusing a remembered failure whose result tool fetch_price failed', new Error('layout changed'))
+        expect(warn).toHaveBeenCalledWith('[ssandir/trypatch] Memory entry is now a failed entry, since its result tool fetch_price failed', new Error('layout changed'))
         expect(model.doGenerateCalls).toHaveLength(2)
         expect(sources()).toEqual(['investigation', 'investigation'])
     })

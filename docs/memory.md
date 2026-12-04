@@ -12,12 +12,12 @@ The same failure tends to come back: an upstream rate limit, a renamed field, a 
 
 - **Learning.** When no remembered failure matches, the call is investigated as usual. Next to its outcome, the AI writes a *matcher* (does a call fail the same way?) and a *builder* (what outcome does it get?) as [CEL](https://cel.dev) expressions. trypatch checks them against the call: the matcher must accept it and the builder must reproduce the outcome, with up to {@linkcode InvestigationMemoryOptions.expressionRetries | expressionRetries} more tries for the AI to fix them. The AI can also decline, e.g. when the outcome depends on chance. The entry is stored once the checks pass, before the outcome is applied, so calls failing the same way meanwhile get confirmation turns instead of investigations of their own.
 - **Builder steps.** A builder can run steps before building the outcome: CEL expressions, and calls to any investigation tool, MCP and built-in tools included (e.g. wait out a `Retry-After`, then pick a retry result tool). A builder with tool steps isn't run to check it when learned, since that would run the tools.
-- **Tools run unsupervised.** On reuse, a builder's tool steps run with no AI looking at their results, so only give `investigationTools` that are safe to call that way. If a tool step fails, the entry is set aside and the call is investigated.
+- **Tools run unsupervised.** On reuse, a builder's tool steps run with no AI looking at their results, so only give `investigationTools` that are safe to call that way. If a tool step fails, the entry becomes a failed entry, as below.
 - **Confirming.** A later call that the matcher accepts gets a short confirmation turn instead of a full investigation: the AI sees the builder's outcome for this call and when the entry was remembered and last matched, and confirms or adjusts it. Calls that match while it runs get confirmation turns of their own, so the entry is confirmed sooner.
 - **Trusted.** Once {@linkcode InvestigationMemoryOptions.confirmationsRequired | confirmationsRequired} investigations agree (the learning one included), matching calls get the builder's outcome with no provider call and no {@linkcode AiInvestigationOptions.limiter | limiter} slot.
 - **Adjusting.** In a confirmation, the AI can replace the matcher, the builder or both. If the new matcher no longer accepts the call, the call fails differently and is investigated as a new failure in the same turn. An entry whose matcher wrongly accepts more than {@linkcode InvestigationMemoryOptions.maxNonMatchingCalls | maxNonMatchingCalls} calls is forgotten.
-- **Setting aside.** If a builder fails, or builds a value that doesn't fit your `resultSchema`, a result tool's parameters or a custom error's parameters, the entry is set aside and the call is investigated. If the result tool of a remembered outcome throws, the investigation that learned it included, that call ends with the tool's error and the entry is set aside, so the next matching call is investigated. A call that's aborted or times out doesn't count as a failure.
-- **Learning from failures.** A set-aside entry no longer gives outcomes, but investigations and confirmations of calls its matcher accepts are shown it, with where and why it failed, so the AI doesn't write the same mistake again. Of the set-aside entries whose matchers accept the same failed call, the latest 3 are kept.
+- **Failed entries.** If a builder fails, or builds a value that doesn't fit your `resultSchema`, a result tool's parameters or a custom error's parameters, the entry becomes a failed entry and the next entry whose matcher accepts the call is tried; the call is investigated once none is left. If the result tool of a remembered outcome throws, the investigation that learned it included, that call ends with the tool's error and the entry becomes a failed entry. A call that's aborted or times out doesn't count as a failure.
+- **Learning from failures.** A failed entry no longer gives outcomes, but investigations and confirmations of calls its matcher accepts are shown it, with where and why it failed, so the AI doesn't write the same mistake again. Of the failed entries whose matchers accept the same failed call, the latest 3 are kept.
 
 ## Lifecycle
 
@@ -29,12 +29,12 @@ stateDiagram-v2
     Confirming --> Learned: adjusted (count back to 1)
     Confirming --> Trusted: count reaches confirmationsRequired
     Learned --> Trusted: confirmationsRequired is 1
-    state "Set aside" as SetAside
-    Learned --> SetAside: builder or result tool fails
-    Confirming --> SetAside: builder or result tool fails
-    Trusted --> SetAside: builder or result tool fails
+    state "Failed entry" as FailedEntry
+    Learned --> FailedEntry: builder or result tool fails
+    Confirming --> FailedEntry: builder or result tool fails
+    Trusted --> FailedEntry: builder or result tool fails
     Confirming --> Forgotten: too many wrongly matched calls
-    SetAside --> Forgotten: 3 newer set-aside entries for the same failure
+    FailedEntry --> Forgotten: 3 newer failed entries for the same failure
     Forgotten --> [*]
 ```
 
@@ -42,7 +42,7 @@ stateDiagram-v2
 
 - **The failed call as the investigation sees it:** `error`, `args`, `methodName`, `methodMetadata` and `timing`. `args` are the ones after {@linkcode InvestigationBehavior.sanitizeArgs | sanitizeArgs}.
 - **Data properties only.** Errors and class instances become their own data properties (an error's `name`, `message` and `cause`, never its `stack`); getters and proxies aren't run.
-- **Remembered calls are stored.** Each entry keeps the call it was learned from and the calls its matcher wrongly accepted, and a set-aside entry the call it failed for. Use `sanitizeArgs` to keep values out of memory, as you would out of prompts.
+- **Remembered calls are stored.** Each entry keeps the call it was learned from and the calls its matcher wrongly accepted, and a failed entry the call it failed for. Use `sanitizeArgs` to keep values out of memory, as you would out of prompts.
 
 ## Sharing memory across processes
 

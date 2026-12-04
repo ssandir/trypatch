@@ -124,17 +124,17 @@ describe('MemoryEntries', () => {
         expect(warn).toHaveBeenCalledWith(`[ssandir/trypatch] Couldn't record when a remembered failure last matched under ${storeKey}`, expect.any(Error))
     })
 
-    it('should set a failed entry aside with the call it failed for, so it no longer matches but is found as failed', async () => {
+    it('should turn an entry into a failed entry with the call it failed for, so it no longer matches but is found as failed', async () => {
         const { entries, store, entry } = await rememberedEntry()
         const failure: EntryFailure = { type: 'resultToolFailed', toolName: 'fetch_price', message: 'Error: layout changed' }
 
-        const failedEntry = await entries.markFailed(entry, callWithStatus(503), failure)
+        await entries.markFailed(entry, callWithStatus(503), failure)
         const matches = await entries.findMatches(callWithStatus(500))
 
         expect(await storedEntries(store)).toEqual([])
         expect(await storedFailedEntries(store)).toMatchObject([{ id: entry.id, explanation: 'Rate limited', firstCall: callWithStatus(429), failedCall: callWithStatus(503), failedAt: rememberedAt, failure }])
         expect(matches.entry).toBeUndefined()
-        expect(matches.failedEntries.map(matching => matching.id)).toEqual([failedEntry.id])
+        expect(matches.failedEntries.map(matching => matching.id)).toEqual([entry.id])
     })
 
     it('should keep the latest FAILED_ENTRIES_KEPT failed entries of one failure, leaving other failures\' failed entries', async () => {
@@ -142,7 +142,8 @@ describe('MemoryEntries', () => {
         const entries = new MemoryEntries(store, 'pricing', 5, logger)
         async function rememberAndFail (matcher: string, call: CelCallVariables): Promise<string> {
             const entry = await entries.remember({ ...expressions, matcher: compileCelMatcher(matcher) }, 'Learned', call)
-            return (await entries.markFailed(entry, call, builderFailure)).id
+            await entries.markFailed(entry, call, builderFailure)
+            return entry.id
         }
 
         const missingProductId = await rememberAndFail('error.status == 404', callWithStatus(404))
@@ -156,7 +157,7 @@ describe('MemoryEntries', () => {
         expect((await storedFailedEntries(store)).map(failedEntry => failedEntry.id)).toEqual([missingProductId, ...rateLimitIds.slice(-FAILED_ENTRIES_KEPT)])
     })
 
-    it('should not write when setting aside an entry another call already set aside', async () => {
+    it('should not write when marking an entry failed that another call already marked failed', async () => {
         const { entries, store, entry } = await rememberedEntry()
         await entries.markFailed(entry, callWithStatus(429), builderFailure)
         const set = jest.spyOn(store, 'set')

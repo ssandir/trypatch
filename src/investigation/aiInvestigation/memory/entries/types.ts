@@ -21,14 +21,14 @@ export type MemoryEntry = {
 /** Where an entry failed: its builder for a call, or the result tool its outcome picked. */
 export type EntryFailure = { type: 'builderFailed', message: string } | { type: 'resultToolFailed', toolName: string, message: string }
 
-/** An entry set aside after it failed: it no longer gives outcomes, but turns for calls its matcher accepts are shown it, so the model doesn't repeat the mistake. */
+/** An entry whose builder or result tool failed: it no longer gives outcomes, but turns for calls its matcher accepts are shown it, so the model doesn't repeat the mistake. */
 export type FailedEntry = Pick<MemoryEntry, 'id' | 'matcher' | 'builder' | 'explanation' | 'firstCall'> & {
     failedCall: CelCallVariables
     failedAt: Date
     failure: EntryFailure
 }
 
-/** A namespace's entries: those that give outcomes, and those set aside after failing. */
+/** A namespace's entries: those that give outcomes, and the failed ones. */
 export type NamespaceEntries = {
     entries: MemoryEntry[]
     failedEntries: FailedEntry[]

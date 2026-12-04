@@ -109,10 +109,15 @@ export class MemoryEntries {
     }
 
     /**
-     * Sets the entry aside with the call it failed for and returns the failed entry; one that another call already set aside
-     * isn't stored again. Of the failed entries whose matcher accepts that call, the same failure, the latest {@link FAILED_ENTRIES_KEPT} are kept.
+     * Turns the entry into a failed entry with the call it failed for, unless another call already did. Of the failed
+     * entries whose matcher accepts that call, the same failure, the latest {@link FAILED_ENTRIES_KEPT} are kept.
      */
-    async markFailed (entry: MemoryEntry, failedCall: CelCallVariables, failure: EntryFailure): Promise<FailedEntry> {
+    async markFailed (entry: MemoryEntry, failedCall: CelCallVariables, failure: EntryFailure): Promise<void> {
+        const stored = await this.read()
+        // Calls failing on one entry at once each mark it failed, and rewriting an unchanged value could overwrite another process's change.
+        if (!stored.entries.some(candidate => candidate.id === entry.id)) {
+            return
+        }
         const failedEntry: FailedEntry = {
             id: entry.id,
             matcher: entry.matcher,
@@ -123,17 +128,12 @@ export class MemoryEntries {
             failedAt: new Date(),
             failure,
         }
-        const stored = await this.read()
-        // Calls failing on one entry at once each set it aside, and rewriting an unchanged value could overwrite another process's change.
-        if (stored.entries.some(candidate => candidate.id === entry.id)) {
-            const failedEntries = [...stored.failedEntries, failedEntry]
-            const sameFailureBeyondKept = filterMatchingEntries(failedEntries, failedCall).slice(0, -FAILED_ENTRIES_KEPT)
-            await this.write({
-                entries: stored.entries.filter(candidate => candidate.id !== entry.id),
-                failedEntries: failedEntries.filter(candidate => !sameFailureBeyondKept.includes(candidate)),
-            })
-        }
-        return failedEntry
+        const failedEntries = [...stored.failedEntries, failedEntry]
+        const sameFailureBeyondKept = filterMatchingEntries(failedEntries, failedCall).slice(0, -FAILED_ENTRIES_KEPT)
+        await this.write({
+            entries: stored.entries.filter(candidate => candidate.id !== entry.id),
+            failedEntries: failedEntries.filter(candidate => !sameFailureBeyondKept.includes(candidate)),
+        })
     }
 
     private async read (): Promise<NamespaceEntries> {
