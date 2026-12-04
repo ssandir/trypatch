@@ -10,24 +10,25 @@ The same failure tends to come back: an upstream rate limit, a renamed field, a 
 
 ## How it works
 
-- **Learning.** When no remembered failure matches, the call is investigated as usual. Next to its outcome, the AI writes a *matcher* (does a call fail the same way?) and a *builder* (what outcome does it get?) as [CEL](https://cel.dev) expressions. trypatch checks them against the call: the matcher must accept it and the builder must reproduce the outcome, with up to {@linkcode InvestigationMemoryOptions.expressionRetries | expressionRetries} more tries for the AI to fix them. The AI can also decline, e.g. when the outcome depends on chance.
+- **Learning.** When no remembered failure matches, the call is investigated as usual. Next to its outcome, the AI writes a *matcher* (does a call fail the same way?) and a *builder* (what outcome does it get?) as [CEL](https://cel.dev) expressions. trypatch checks them against the call: the matcher must accept it and the builder must reproduce the outcome, with up to {@linkcode InvestigationMemoryOptions.expressionRetries | expressionRetries} more tries for the AI to fix them. The AI can also decline, e.g. when the outcome depends on chance. The entry is stored once the checks pass, before the outcome is applied, so calls failing the same way meanwhile get confirmation turns instead of investigations of their own.
 - **Builder steps.** A builder can run steps before building the outcome: CEL expressions, and calls to any investigation tool, MCP and built-in tools included (e.g. wait out a `Retry-After`, then pick a retry result tool). A builder with tool steps isn't run to check it when learned, since that would run the tools.
 - **Tools run unsupervised.** On reuse, a builder's tool steps run with no AI looking at their results, so only give `investigationTools` that are safe to call that way. If a tool step fails, the entry is forgotten and the call is investigated.
 - **Confirming.** A later call that the matcher accepts gets a short confirmation turn instead of a full investigation: the AI sees the builder's outcome for this call and when the entry was remembered and last matched, and confirms or adjusts it. Calls that match while it runs get confirmation turns of their own, so the entry is confirmed sooner.
 - **Trusted.** Once {@linkcode InvestigationMemoryOptions.confirmationsRequired | confirmationsRequired} investigations agree (the learning one included), matching calls get the builder's outcome with no provider call and no {@linkcode AiInvestigationOptions.limiter | limiter} slot.
 - **Adjusting.** In a confirmation, the AI can replace the matcher, the builder or both. If the new matcher no longer accepts the call, the call fails differently and is investigated as a new failure in the same turn. An entry whose matcher wrongly accepts more than {@linkcode InvestigationMemoryOptions.maxNonMatchingCalls | maxNonMatchingCalls} calls is forgotten.
-- **Forgetting.** If a builder fails, or builds a value that doesn't fit your `resultSchema`, a result tool's parameters or a custom error's parameters, the entry is forgotten and the call is investigated. If the result tool of a remembered outcome throws, that call ends with the tool's error and the entry is forgotten, so the next matching call is investigated. A learned outcome whose result tool throws isn't remembered. A call that's aborted or times out doesn't count as a failure.
+- **Forgetting.** If a builder fails, or builds a value that doesn't fit your `resultSchema`, a result tool's parameters or a custom error's parameters, the entry is forgotten and the call is investigated. If the result tool of a remembered outcome throws, the investigation that learned it included, that call ends with the tool's error and the entry is forgotten, so the next matching call is investigated. A call that's aborted or times out doesn't count as a failure.
 
 ## Lifecycle
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Learned: an investigation's matcher and builder pass their checks and its result tool, if any, succeeds (count 1)
+    [*] --> Learned: an investigation's matcher and builder pass their checks (count 1)
     Learned --> Confirming: a later call matches
     Confirming --> Confirming: confirmed (count + 1)
     Confirming --> Learned: adjusted (count back to 1)
     Confirming --> Trusted: count reaches confirmationsRequired
     Learned --> Trusted: confirmationsRequired is 1
+    Learned --> Forgotten: the learning investigation's result tool fails
     Confirming --> Forgotten: builder or result tool fails, or too many wrongly matched calls
     Trusted --> Forgotten: builder or result tool fails
     Forgotten --> [*]

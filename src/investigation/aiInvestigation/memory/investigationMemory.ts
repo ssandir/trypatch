@@ -10,7 +10,7 @@ import { investigateAndLearn } from './learnEntry'
 import { buildConfirmationPrompt, buildLearningInstructions, buildRelearnPrompt } from './memoryPrompt'
 import { confirmationSchema, parseConfirmationVerdict } from './memorySchema'
 import { fillMemoryOptionDefaults } from './memoryOptions'
-import type { BuiltOutcome, InvestigationMemoryOptions, LearnedOutcome, OutcomeRequest, MemoryOptionsWithDefaults } from './types'
+import type { BuiltOutcome, InvestigationMemoryOptions, OutcomeRequest, MemoryOptionsWithDefaults } from './types'
 
 // What's left once the conversation closes: apply the outcome, then update memory.
 type ResolveAfterConversation<Result> = () => Promise<ResolvedOutcome<Result>>
@@ -105,28 +105,25 @@ export class InvestigationMemory {
     }
 
     private async learnInConversation<Result> (conversation: LanguageModelConversation, userPrompt: string, request: OutcomeRequest<Result>): Promise<ResolveAfterConversation<Result>> {
-        const learned = await investigateAndLearn(conversation, userPrompt, request, this.options.expressionRetries, this.logger)
-        return async () => await this.resolveAndRemember(learned, request)
+        const { outcome, expressions } = await investigateAndLearn(conversation, userPrompt, request, this.options.expressionRetries, this.logger)
+        const sourcedOutcome: SourcedOutcome = { outcome, source: 'investigation' }
+        // Stored while the slot is still held, so calls queued behind this one confirm the entry instead of each investigating the failure again.
+        const learnedEntry = expressions && await this.entries.remember(expressions, outcome.explanation, request.celVariables)
+        if (learnedEntry) {
+            return async () => await this.resolveAndUpdateEntry(learnedEntry, sourcedOutcome, request)
+        }
+        return async () => await request.resolveOutcome(sourcedOutcome)
     }
 
     private async resolveAndUpdateEntry<Result> (entry: MemoryEntry, sourcedOutcome: SourcedOutcome, request: OutcomeRequest<Result>): Promise<ResolvedOutcome<Result>> {
         const resolved = await request.resolveOutcome(sourcedOutcome)
         const { outcome } = sourcedOutcome
-        // Error outcomes are the remembered decision and other payloads were checked before reuse, so only a result tool fails here.
+        // Error outcomes are the remembered decision and other payloads were checked before they were remembered or reused, so only a result tool fails here.
         if (resolved.type === 'error' && outcome.type === 'resultTool') {
             this.logger.warn(`Forgetting a remembered failure whose result tool ${outcome.toolName} failed`, resolved.error)
             await this.entries.forget(entry)
         } else {
             await this.entries.recordMatch(entry)
-        }
-        return resolved
-    }
-
-    private async resolveAndRemember<Result> ({ outcome, expressions }: LearnedOutcome, request: OutcomeRequest<Result>): Promise<ResolvedOutcome<Result>> {
-        const resolved = await request.resolveOutcome({ outcome, source: 'investigation' })
-        // A learned outcome whose result tool failed would be forgotten on its first reuse, so it isn't stored.
-        if (expressions && !(resolved.type === 'error' && outcome.type === 'resultTool')) {
-            await this.entries.remember(expressions, outcome.explanation, request.celVariables)
         }
         return resolved
     }

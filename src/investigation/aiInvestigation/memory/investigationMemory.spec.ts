@@ -439,7 +439,7 @@ describe('InvestigationMemory', () => {
         expect(sources()).toEqual(['investigation', 'memory', 'investigation'])
     })
 
-    it('should not remember a learned outcome whose result tool fails', async () => {
+    it('should forget the entry a learned outcome remembered once its result tool fails', async () => {
         const model = useTurns(fetchPriceLearningTurn(), learningTurn(0, null))
         const memory = createMemory(1)
         const resultTools = [fetchPriceTool(throwLayoutChanged)]
@@ -447,8 +447,44 @@ describe('InvestigationMemory', () => {
         await expect(callFailingWith(memory, 429, [{ qty: 3 }], { resultTools })).rejects.toThrow('layout changed')
         await expect(callFailingWith(memory, 429, [{ qty: 3 }], { resultTools })).resolves.toEqual({ price: 0 })
 
+        expect(warn).toHaveBeenCalledWith('[ssandir/trypatch] Forgetting a remembered failure whose result tool fetch_price failed', new Error('layout changed'))
         expect(model.doGenerateCalls).toHaveLength(2)
         expect(sources()).toEqual(['investigation', 'investigation'])
+    })
+
+    it('should confirm a matching call while the learned outcome\'s result tool is still running', async () => {
+        const model = useTurns(fetchPriceLearningTurn(), textTurn({ verdict: { type: 'confirm', explanation: 'Same moved page' } }))
+        let reportFirstFetchStarted = (): void => undefined
+        const firstFetchStarted = new Promise<void>(resolve => {
+            reportFirstFetchStarted = resolve
+        })
+        let finishFirstFetch = (): void => undefined
+        const firstFetchFinished = new Promise<void>(resolve => {
+            finishFirstFetch = resolve
+        })
+        let fetches = 0
+        const resultTools = [defineTool({
+            name: 'fetch_price',
+            description: 'Fetch the price from the new page',
+            execute: async () => {
+                fetches++
+                if (fetches === 1) {
+                    reportFirstFetchStarted()
+                    await firstFetchFinished
+                }
+                return { price: 6 }
+            },
+        })]
+        const memory = createMemory(2)
+
+        const learningCall = callFailingWith(memory, 429, [{ qty: 3 }], { resultTools })
+        await firstFetchStarted
+        await expect(callFailingWith(memory, 429, [{ qty: 3 }], { resultTools })).resolves.toEqual({ price: 6 })
+        finishFirstFetch()
+
+        await expect(learningCall).resolves.toEqual({ price: 6 })
+        expect(model.doGenerateCalls).toHaveLength(2)
+        expect(sources()).toEqual(['memoryConfirmation', 'investigation'])
     })
 
     it('should keep remembering an outcome that is a custom error', async () => {
