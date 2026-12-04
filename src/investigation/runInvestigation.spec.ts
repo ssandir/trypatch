@@ -147,6 +147,56 @@ describe('runInvestigation', () => {
             expect(loggerLike.error).not.toHaveBeenCalled()
         })
 
+        describe('with a limiter and an aborted signal', () => {
+            const reason = new Error('cancelled')
+            const investigate = (limiter: InvestigationLimiterLike, signal: AbortSignal): Promise<unknown> => runInvestigation(
+                originalError,
+                {
+                    getSignal: () => signal,
+                    aiInvestigation: {
+                        resultSchema: schema,
+                        investigationProvider: { provider: 'openai', apiKey: 'test-key' },
+                        limiter,
+                    },
+                },
+                new Logger(),
+                mockMethodDescriptor(),
+                undefined,
+                [],
+                mockCallTiming(),
+            )
+
+            it('should pass the call\'s signal to the limiter, so its abort ends a wait for a slot', async () => {
+                const model = useOutcome({ type: 'result', explanation: 'test explanation', result: { inStock: true } })
+                const controller = new AbortController()
+                const waitingLimiter: InvestigationLimiterLike = {
+                    run: (_task, signal) => new Promise<never>((_resolve, reject) => {
+                        signal?.addEventListener('abort', () => {
+                            reject(reason)
+                        }, { once: true })
+                        controller.abort(reason)
+                    }),
+                }
+
+                await expect(investigate(waitingLimiter, controller.signal)).rejects.toBe(reason)
+                expect(model.doGenerateCalls).toHaveLength(0)
+            })
+
+            it('should not start the provider call when a limiter runs it after the signal aborted', async () => {
+                const model = useOutcome({ type: 'result', explanation: 'test explanation', result: { inStock: true } })
+                const controller = new AbortController()
+                const lateLimiter: InvestigationLimiterLike = {
+                    run: async (task) => {
+                        controller.abort(reason)
+                        return await task()
+                    },
+                }
+
+                await expect(investigate(lateLimiter, controller.signal)).rejects.toBe(reason)
+                expect(model.doGenerateCalls).toHaveLength(0)
+            })
+        })
+
         it('should log our own investigation timeout and rethrow the original error', async () => {
             const loggerLike = {
                 log: jest.fn(),

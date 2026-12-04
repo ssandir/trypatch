@@ -17,7 +17,10 @@ export class ConversationRunner<C> {
     async run<Result> (talk: (conversation: LanguageModelConversation) => Promise<Result>): Promise<Result> {
         // The limiter only holds a slot while the task it runs is pending, so the whole conversation goes inside it.
         return this.limiter
-            ? await this.limiter.run(async () => await this.talkInNewConversation(talk))
+            ? await this.limiter.run(async () => {
+                this.options.signal?.throwIfAborted()
+                return await this.talkInNewConversation(talk)
+            }, this.options.signal)
             : await this.talkInNewConversation(talk)
     }
 

@@ -190,8 +190,8 @@ export type AiInvestigationOptions<
     /** Custom error classes the AI can throw during investigation. */
     customErrors?: CustomErrorDefinition[]
     /**
-     * Caps this decorator's provider calls, e.g. an {@link InvestigationLimiter} shared with other decorators. When it has
-     * no free slot, the investigation is skipped with a warning and the method rethrows its original error.
+     * Caps this decorator's provider calls, e.g. an {@link InvestigationLimiter} shared with other decorators. When no slot
+     * frees in time, the investigation is skipped with a warning and the method rethrows its original error.
      */
     limiter?: InvestigationLimiterLike
     /**
