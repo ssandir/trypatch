@@ -1,5 +1,5 @@
 import { z } from 'zod/v4'
-import { parseBuilderSource } from '../../memorySchema'
+import { parseBuilderSource } from '../../../outcomeBuilder'
 
 // Bumped when the stored shape changes, so an older value is dropped instead of misread.
 export const STORED_ENTRIES_VERSION = 3

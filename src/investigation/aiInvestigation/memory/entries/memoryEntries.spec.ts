@@ -1,7 +1,7 @@
 import { Logger } from '../../../../logger'
 import { compileCelMatcher, type CelCallVariables } from '../../cel'
 import { builderWithoutSteps } from '../../../../test/memoryBuilder'
-import { compileBuilder } from '../builder'
+import { compileBuilder } from '../../outcomeBuilder'
 import { FAILED_ENTRIES_KEPT, MATCH_RECORD_INTERVAL_MS, MemoryEntries } from './memoryEntries'
 import { InProcessMemoryStore } from './memoryStore'
 import { CompiledExpressionCache, parseStoredEntries } from './storedEntries'

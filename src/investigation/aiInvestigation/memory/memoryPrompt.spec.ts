@@ -1,10 +1,9 @@
 import { compileCelMatcher, type CelCallVariables } from '../cel'
 import { builderWithoutSteps } from '../../../test/memoryBuilder'
 import { waitTool } from '../tools/builtin'
-import { compileBuilder, evaluateBuilder } from './builder'
+import { compileBuilder, evaluateBuilder, type BuiltOutcome } from '../outcomeBuilder'
 import { buildConfirmationPrompt, retryAfterBuilderExample } from './memoryPrompt'
 import type { FailedEntry, MemoryEntry } from './entries'
-import type { BuiltOutcome } from './types'
 
 describe('memoryPrompt', () => {
     describe('buildConfirmationPrompt', () => {

@@ -1,10 +1,8 @@
 import type { ResolvedOutcome } from '../../../types'
-import type { CelBuilderVariables, CelCallVariables, CompiledCelExpression } from '../cel'
-import type { InvestigationOutcome, OutcomePayloadSchemas, OutcomeSchema, SourcedOutcome } from '../outcomeSchema'
+import type { InvestigationOutcome, OutcomeSchema, SourcedOutcome } from '../outcomeSchema'
 import type { ConversationRunner } from '../providers/languageModel/conversationRunner'
-import type { InvestigationToolset } from '../providers/languageModel/investigationToolset'
+import type { OutcomeCheckContext } from '../outcomeBuilder'
 import type { InvestigationMemoryStore, MemoryEntry } from './entries'
-import type { BuilderSource, ExpressionStepSource, ToolCallStepSource } from './memorySchema'
 
 /**
  * How {@link AiInvestigationOptions.memory} reuses outcomes.
@@ -38,45 +36,16 @@ export type InvestigationMemoryOptions = {
 export type MemoryOptionsWithDefaults = Required<InvestigationMemoryOptions>
 
 /** A failed call and what memory needs to resolve its outcome: the call's data, the investigation prompt and schemas, model conversations and outcome resolution. */
-export type OutcomeRequest<Result = unknown> = {
-    celVariables: CelCallVariables
+export type OutcomeRequest<Result = unknown> = OutcomeCheckContext & {
     /** The investigation prompt, which memory extends with its own instructions. */
     userPrompt: string
     outcomeSchema: OutcomeSchema
-    outcomeEnvelopeSchema: OutcomeSchema
-    /** The method's own schemas, so memory can reject a builder whose payload doesn't fit before reusing it. */
-    payloadSchemas: OutcomePayloadSchemas
     conversationRunner: Pick<ConversationRunner, 'run'>
-    /** Runs builders' tool steps; only `callByName`, so memory doesn't depend on the toolset's tool context type. */
-    toolset: Pick<InvestigationToolset, 'callByName'>
     /** The call's signal, so a builder that fails because the call aborted doesn't count against its entry. */
     signal: AbortSignal | undefined
     /** Applies the outcome memory settled on; rejects only with the abort reason. */
     resolveOutcome: (sourcedOutcome: SourcedOutcome) => Promise<ResolvedOutcome<Result>>
 }
-
-type CompiledBuilderExpression = CompiledCelExpression<unknown, CelBuilderVariables>
-
-export type BuilderStep
-    = | Omit<ExpressionStepSource, 'expression'> & { expression: CompiledBuilderExpression }
-        | Omit<ToolCallStepSource, 'inputExpression'> & { inputExpression: CompiledBuilderExpression }
-
-/** A compiled builder: its steps run in order, then `outcomeExpression` builds the outcome from the call and their results. */
-export type OutcomeBuilder = {
-    /** What the model wrote, for prompts and the store. */
-    source: BuilderSource
-    steps: BuilderStep[]
-    outcomeExpression: CompiledBuilderExpression
-}
-
-export type BuiltOutcome = {
-    outcome: InvestigationOutcome
-    /** Each step's result by step name. */
-    stepResults: Record<string, unknown>
-}
-
-/** What the expression checks need from a call to validate a builder's outcome. */
-export type OutcomeCheckContext = Pick<OutcomeRequest, 'celVariables' | 'outcomeEnvelopeSchema' | 'payloadSchemas' | 'toolset'>
 
 export type LearnedOutcome = {
     outcome: InvestigationOutcome

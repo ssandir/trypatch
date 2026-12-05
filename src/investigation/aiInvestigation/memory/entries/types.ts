@@ -1,5 +1,5 @@
 import type { CelCallVariables, CompiledCelExpression } from '../../cel'
-import type { OutcomeBuilder } from '../types'
+import type { OutcomeBuilder } from '../../outcomeBuilder'
 
 export type MemoryEntry = {
     id: string

@@ -1,6 +1,6 @@
 import { compileCelMatcher, type CelCallVariables } from '../../cel'
 import { builderWithoutSteps } from '../../../../test/memoryBuilder'
-import { compileBuilder } from '../builder'
+import { compileBuilder } from '../../outcomeBuilder'
 import { findMatchingEntry } from './entryMatching'
 import type { MemoryEntry } from './types'
 

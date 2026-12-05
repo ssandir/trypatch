@@ -2,8 +2,7 @@ import type { CelCallVariables } from '../cel'
 import { formatForLLM } from '../prompt/formatForLLM'
 import { TEST_CEL_EXPRESSION_TOOL_NAME, waitTool } from '../tools/builtin'
 import type { FailedEntry, MemoryEntry } from './entries'
-import type { BuilderSource } from './memorySchema'
-import type { BuiltOutcome } from './types'
+import type { BuilderSource, BuiltOutcome } from '../outcomeBuilder'
 
 const CEL_GUIDE = [
     'Memory expressions are CEL (cel.dev) over these variables:',

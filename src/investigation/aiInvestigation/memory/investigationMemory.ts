@@ -3,14 +3,14 @@ import type { ResolvedOutcome } from '../../../types'
 import { CelExpressionError } from '../cel'
 import type { SourcedOutcome } from '../outcomeSchema'
 import type { LanguageModelConversation } from '../providers/languageModel/conversation'
-import { runBuilder, ToolStepError } from './builder'
+import { runBuilder, ToolStepError, type BuiltOutcome } from '../outcomeBuilder'
 import { MemoryEntries, type FailedEntry, type MemoryEntry } from './entries'
 import { compileAdjustedExpressions } from './expressionChecks'
 import { investigateAndLearn } from './learnEntry'
 import { buildConfirmationPrompt, buildLearningInstructions, buildRelearnPrompt } from './memoryPrompt'
 import { confirmationSchema, parseConfirmationVerdict } from './memorySchema'
 import { fillMemoryOptionDefaults } from './memoryOptions'
-import type { BuiltOutcome, InvestigationMemoryOptions, OutcomeRequest, MemoryOptionsWithDefaults } from './types'
+import type { InvestigationMemoryOptions, OutcomeRequest, MemoryOptionsWithDefaults } from './types'
 
 // What's left once the conversation closes: apply the outcome, then update memory.
 type ResolveAfterConversation<Result> = () => Promise<ResolvedOutcome<Result>>
