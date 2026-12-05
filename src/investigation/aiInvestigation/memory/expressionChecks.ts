@@ -1,10 +1,10 @@
 import { isDeepStrictEqual } from 'node:util'
 import { CelExpressionError, compileCelMatcher } from '../cel'
 import type { InvestigationOutcome } from '../outcomeSchema'
-import { compileBuilder, evaluateBuilder, hasToolCallSteps, runBuilder } from './builder'
-import type { BuilderSource, LearnedExpressions } from './memorySchema'
+import { compileBuilder, evaluateBuilder, hasToolCallSteps, runBuilder, type BuilderSource, type OutcomeCheckContext } from '../outcomeBuilder'
+import type { LearnedExpressions } from './memorySchema'
 import type { MemoryEntry } from './entries'
-import type { AdjustedExpressions, OutcomeCheckContext } from './types'
+import type { AdjustedExpressions } from './types'
 
 /**
  * Compiles a learned pair; throws {@link CelExpressionError} unless the matcher accepts the call and the builder

@@ -2,11 +2,9 @@ import { z } from 'zod/v4'
 import { compileCelMatcher, type CelCallVariables } from '../cel'
 import { buildOutcomeEnvelopeSchema, type InvestigationOutcome } from '../outcomeSchema'
 import { builderWithoutSteps } from '../../../test/memoryBuilder'
-import { compileBuilder } from './builder'
+import { compileBuilder, type BuilderSource, type OutcomeCheckContext } from '../outcomeBuilder'
 import { compileAdjustedExpressions, compileLearnedExpressions } from './expressionChecks'
 import type { MemoryEntry } from './entries'
-import type { BuilderSource } from './memorySchema'
-import type { OutcomeCheckContext } from './types'
 
 describe('expressionChecks', () => {
     const resultSchema = z.object({ price: z.number() })

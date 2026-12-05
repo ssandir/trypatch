@@ -1,11 +1,11 @@
 import { Logger } from '../../../../logger'
 import { compileCelMatcher, type CelCallVariables } from '../../cel'
 import { builderWithoutSteps } from '../../../../test/memoryBuilder'
-import { compileBuilder } from '../builder'
-import { MATCH_RECORD_INTERVAL_MS, MemoryEntries } from './memoryEntries'
+import { compileBuilder } from '../../outcomeBuilder'
+import { FAILED_ENTRIES_KEPT, MATCH_RECORD_INTERVAL_MS, MemoryEntries } from './memoryEntries'
 import { InProcessMemoryStore } from './memoryStore'
 import { CompiledExpressionCache, parseStoredEntries } from './storedEntries'
-import type { MemoryEntry } from './types'
+import type { EntryFailure, FailedEntry, MemoryEntry } from './types'
 
 describe('MemoryEntries', () => {
     const info = jest.fn()
@@ -32,8 +32,15 @@ describe('MemoryEntries', () => {
 
     async function storedEntries (store: InProcessMemoryStore): Promise<MemoryEntry[]> {
         const value = await store.get(storeKey)
-        return value === undefined ? [] : parseStoredEntries(value, new CompiledExpressionCache())
+        return value === undefined ? [] : parseStoredEntries(value, new CompiledExpressionCache()).entries
     }
+
+    async function storedFailedEntries (store: InProcessMemoryStore): Promise<FailedEntry[]> {
+        const value = await store.get(storeKey)
+        return value === undefined ? [] : parseStoredEntries(value, new CompiledExpressionCache()).failedEntries
+    }
+
+    const builderFailure: EntryFailure = { type: 'builderFailed', message: 'CEL evaluation failed' }
 
     async function rememberedEntry (maxNonMatchingCalls = 5): Promise<{ entries: MemoryEntries, store: InProcessMemoryStore, entry: MemoryEntry }> {
         const store = new InProcessMemoryStore()
@@ -67,15 +74,16 @@ describe('MemoryEntries', () => {
         expect(entry).toMatchObject({ confirmations: 1, explanation: 'Rate limited', firstCall: callWithStatus(429), nonMatchingCalls: [], rememberedAt, lastMatchedAt: rememberedAt })
         expect(entry.matcher.source).toBe('error.status >= 400')
         expect(entry.builder.source).toEqual(expressions.builder.source)
-        expect((await entries.find(callWithStatus(503)))?.id).toBe(entry.id)
+        expect((await entries.findMatches(callWithStatus(503))).entry?.id).toBe(entry.id)
     })
 
-    it('should not store a second entry for a call an entry already matches', async () => {
+    it('should store a second entry for a call an entry already matches, after the first, which keeps matching', async () => {
         const { entries, store, entry } = await rememberedEntry()
 
-        await entries.remember({ ...expressions, matcher: compileCelMatcher('error.status == 429') }, 'Duplicate', callWithStatus(429))
+        const duplicate = await entries.remember({ ...expressions, matcher: compileCelMatcher('error.status == 429') }, 'Duplicate', callWithStatus(429))
 
-        expect((await storedEntries(store)).map(stored => stored.id)).toEqual([entry.id])
+        expect((await storedEntries(store)).map(stored => stored.id)).toEqual([entry.id, duplicate.id])
+        expect((await entries.findMatches(callWithStatus(429))).entry?.id).toBe(entry.id)
     })
 
     it('should start the count over on an adjustment, keeping a call the old matcher wrongly accepted', async () => {
@@ -116,12 +124,45 @@ describe('MemoryEntries', () => {
         expect(warn).toHaveBeenCalledWith(`[ssandir/trypatch] Couldn't record when a remembered failure last matched under ${storeKey}`, expect.any(Error))
     })
 
-    it('should not write when forgetting an entry that is already gone', async () => {
+    it('should turn an entry into a failed entry with the call it failed for, so it no longer matches but is found as failed', async () => {
         const { entries, store, entry } = await rememberedEntry()
-        await entries.forget(entry)
+        const failure: EntryFailure = { type: 'resultToolFailed', toolName: 'fetch_price', message: 'Error: layout changed' }
+
+        await entries.markFailed(entry, callWithStatus(503), failure)
+        const matches = await entries.findMatches(callWithStatus(500))
+
+        expect(await storedEntries(store)).toEqual([])
+        expect(await storedFailedEntries(store)).toMatchObject([{ id: entry.id, explanation: 'Rate limited', firstCall: callWithStatus(429), failedCall: callWithStatus(503), failedAt: rememberedAt, failure }])
+        expect(matches.entry).toBeUndefined()
+        expect(matches.failedEntries.map(matching => matching.id)).toEqual([entry.id])
+    })
+
+    it('should keep the latest FAILED_ENTRIES_KEPT failed entries of one failure, leaving other failures\' failed entries', async () => {
+        const store = new InProcessMemoryStore()
+        const entries = new MemoryEntries(store, 'pricing', 5, logger)
+        async function rememberAndFail (matcher: string, call: CelCallVariables): Promise<string> {
+            const entry = await entries.remember({ ...expressions, matcher: compileCelMatcher(matcher) }, 'Learned', call)
+            await entries.markFailed(entry, call, builderFailure)
+            return entry.id
+        }
+
+        const missingProductId = await rememberAndFail('error.status == 404', callWithStatus(404))
+        const rateLimitIds = [
+            await rememberAndFail('error.status == 429', callWithStatus(429)),
+            await rememberAndFail('error.status >= 429', callWithStatus(429)),
+            await rememberAndFail('error.status == 429', callWithStatus(429)),
+            await rememberAndFail('error.status < 500', callWithStatus(429)),
+        ]
+
+        expect((await storedFailedEntries(store)).map(failedEntry => failedEntry.id)).toEqual([missingProductId, ...rateLimitIds.slice(-FAILED_ENTRIES_KEPT)])
+    })
+
+    it('should not write when marking an entry failed that another call already marked failed', async () => {
+        const { entries, store, entry } = await rememberedEntry()
+        await entries.markFailed(entry, callWithStatus(429), builderFailure)
         const set = jest.spyOn(store, 'set')
 
-        await entries.forget(entry)
+        await entries.markFailed(entry, callWithStatus(429), builderFailure)
 
         expect(set).not.toHaveBeenCalled()
     })
@@ -142,7 +183,7 @@ describe('MemoryEntries', () => {
         await store.set(storeKey, '{"not": "devalue"')
         const entries = new MemoryEntries(store, 'pricing', 5, logger)
 
-        expect(await entries.find(callWithStatus(429))).toBeUndefined()
+        expect((await entries.findMatches(callWithStatus(429))).entry).toBeUndefined()
         await entries.remember(expressions, 'Rate limited', callWithStatus(429))
 
         expect(warn).toHaveBeenCalledWith(`[ssandir/trypatch] Ignoring unreadable memory stored under ${storeKey}, which the next change overwrites`, expect.any(Error))

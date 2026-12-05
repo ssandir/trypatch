@@ -1,7 +1,5 @@
 import { compileCelBuilder, compileCelMatcher, type CelBuilderVariables, type CompiledCelExpression } from '../../../cel'
-import { compileBuilder } from '../../builder'
-import type { BuilderSource } from '../../memorySchema'
-import type { OutcomeBuilder } from '../../types'
+import { compileBuilder, type BuilderSource, type OutcomeBuilder } from '../../../outcomeBuilder'
 
 /** Compiles each expression source once; sources stay cached for the process, since only paid-for model turns add new ones. */
 export class CompiledExpressionCache {
