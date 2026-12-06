@@ -1,6 +1,7 @@
 import { TrypatchFatalError } from './errors'
 import { validateAiInvestigationOptions } from './investigation/aiInvestigation/options/validateOptions'
 import { runInvestigation } from './investigation/runInvestigation'
+import { validateDeployContext } from './investigation/validateDeployContext'
 import { InvestigationMemory } from './investigation/aiInvestigation/memory'
 import { Logger } from './logger'
 import type { Schema } from './schema/types'
@@ -24,6 +25,7 @@ export function trypatch<
     ToolContext = unknown,
 > (options: TrypatchOptions<ResultSchema, ToolContext>): LegacyMethodDecorator & Stage3MethodDecorator<ResultSchema> {
     const logger = new Logger(options.logging)
+    validateDeployContext(options.deployContext)
     if ('aiInvestigation' in options) {
         validateAiInvestigationOptions(options.aiInvestigation)
     }

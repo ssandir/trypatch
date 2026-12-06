@@ -24,6 +24,8 @@ export function buildInvestigationPrompt (
         `Method: ${methodName}`,
         `Method metadata: ${JSON.stringify(ctx.methodMetadata)}`,
         `Call started at ${ctx.timing.startedAt.toISOString()} and failed after ${ctx.timing.durationMs} ms`,
+        ...ctx.deployContext?.repository !== undefined ? [`Repository: ${ctx.deployContext.repository}`] : [],
+        ...ctx.deployContext?.commit !== undefined ? [`Deployed commit: ${ctx.deployContext.commit}`] : [],
         ...options.allowMethodSource
             ? [`Method source (as loaded at runtime, so it may be compiled or minified):\n${ctx.methodSource}`]
             : [],

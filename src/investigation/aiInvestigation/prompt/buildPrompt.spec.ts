@@ -32,6 +32,17 @@ describe('buildInvestigationPrompt', () => {
             .toContain('Call started at 2026-10-09T08:15:00.000Z and failed after 30012 ms')
     })
 
+    it('should include the deploy context only when set', () => {
+        expect(buildInvestigationPrompt(ctx, ctx.args, {}).userPrompt).not.toContain('Deployed commit')
+
+        const userPrompt = buildInvestigationPrompt({
+            ...ctx,
+            deployContext: { repository: 'https://github.com/acme/api', commit: '3f2a9c1' },
+        }, ctx.args, {}).userPrompt
+        expect(userPrompt).toContain('Repository: https://github.com/acme/api')
+        expect(userPrompt).toContain('Deployed commit: 3f2a9c1')
+    })
+
     it('should pass sanitized args to a custom prompt function', () => {
         const prompt = jest.fn((promptCtx: InvestigationContext) => `args: ${String(promptCtx.args)}`)
 

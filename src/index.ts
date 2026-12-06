@@ -37,6 +37,7 @@ export type {
     CustomErrorDefinition,
     CustomInvestigationErrorDefinition,
     CustomInvestigationOptions,
+    DeployContext,
     InvestigationBehavior,
     InvestigationContext,
     InvestigationTool,

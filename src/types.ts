@@ -65,6 +65,21 @@ export type InvestigationContext = {
     }
     /** When the failed call started and how long it ran before failing. */
     timing: CallTiming
+    /** The decorator's `deployContext` option, when set. */
+    deployContext?: DeployContext
+}
+
+/**
+ * Which code is deployed, so an AI that reads your repository (e.g. through an MCP server) reads the code that's running.
+ * @group Types
+ * @inline
+ * @hidden
+ */
+export type DeployContext = {
+    /** The repository's URL, e.g. `https://github.com/acme/api`. A URL with credentials is rejected, since it's sent to the provider. */
+    repository?: string | undefined
+    /** The deployed commit SHA, e.g. from `GITHUB_SHA` set at build time. */
+    commit?: string | undefined
 }
 
 /**
@@ -108,6 +123,11 @@ type TrypatchOptionsBase = {
      * and the decorated method rejects with its original error.
      */
     onInvestigationStart?: (ctx: InvestigationContext) => void | Promise<void>
+    /**
+     * Which code is deployed: shown in the default prompt and passed as {@link InvestigationContext.deployContext}.
+     * Invalid values throw {@link TrypatchConfigError} when the decorator is applied.
+     */
+    deployContext?: DeployContext
 }
 
 /**

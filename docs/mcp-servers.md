@@ -17,6 +17,16 @@ title: MCP servers
 - MCP tools share `maxToolIterations`, `timeoutMs` (which also covers connecting) and redaction with `investigationTools`. Tool descriptions are sent unredacted.
 - Invalid server config (bad or duplicate names, credentials in a URL) throws {@link TrypatchConfigError} when the decorator is applied.
 
+## Reading your repository
+
+A repository MCP server, such as GitHub's, lets the AI read the source behind a failure. {@linkcode TrypatchAiOptions.deployContext | deployContext} tells it which repository and commit to read:
+
+{@includeCode ../examples/mcp-servers.ts#repository}
+
+- The default prompt shows the repository and commit, and every callback, custom `prompt` and `investigate` gets them as {@linkcode InvestigationContext.deployContext | ctx.deployContext}.
+- GitHub's code search only covers the default branch. `get_file_contents` reads a file at the deployed commit.
+- A repository URL with credentials, or an empty commit, throws {@link TrypatchConfigError} when the decorator is applied.
+
 ## Why trypatch connects itself
 
 OpenAI and Anthropic can connect to MCP servers from their own cloud. trypatch connects locally instead:

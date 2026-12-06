@@ -304,7 +304,7 @@ describe('runInvestigation', () => {
 
             await runInvestigation(
                 originalError,
-                { onInvestigationStart, customInvestigation: { investigate } },
+                { onInvestigationStart, deployContext: { commit: '3f2a9c1' }, customInvestigation: { investigate } },
                 new Logger(),
                 mockMethodDescriptor(),
                 undefined,
@@ -312,7 +312,11 @@ describe('runInvestigation', () => {
                 mockCallTiming(),
             )
 
-            expect(onInvestigationStart).toHaveBeenCalledWith(expect.objectContaining({ error: originalError, args: ['arg'] }))
+            expect(onInvestigationStart).toHaveBeenCalledWith(expect.objectContaining({
+                error: originalError,
+                args: ['arg'],
+                deployContext: { commit: '3f2a9c1' },
+            }))
             expect(calls).toEqual(['start', 'investigate'])
         })
 

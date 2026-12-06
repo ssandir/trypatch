@@ -1,4 +1,4 @@
-import type { CallTiming, InvestigationContext, MethodDescriptor } from '../types'
+import type { CallTiming, DeployContext, InvestigationContext, MethodDescriptor } from '../types'
 
 /** Stage-3 decoration time has no class reference at all, so this must run at call time to cover both dialects. */
 function resolveClassName (receiver: unknown): string | undefined {
@@ -22,6 +22,7 @@ export function buildInvestigationContext (
     receiver: unknown,
     args: unknown[],
     timing: CallTiming,
+    deployContext?: DeployContext,
 ): InvestigationContext {
     const className = resolveClassName(receiver)
 
@@ -36,5 +37,6 @@ export function buildInvestigationContext (
             private: methodDescriptor.private,
         },
         timing,
+        ...deployContext !== undefined ? { deployContext } : {},
     }
 }
