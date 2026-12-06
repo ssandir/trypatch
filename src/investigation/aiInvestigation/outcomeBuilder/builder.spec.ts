@@ -1,7 +1,7 @@
 import { CelExpressionError, type CelCallVariables } from '../cel'
 import { TEST_CEL_EXPRESSION_TOOL_NAME } from '../tools/builtin'
 import { compileBuilder, evaluateBuilder, ToolStepError } from './builder'
-import type { BuilderSource } from './memorySchema'
+import type { BuilderSource } from './builderSchema'
 
 describe('builder', () => {
     const call: CelCallVariables = {

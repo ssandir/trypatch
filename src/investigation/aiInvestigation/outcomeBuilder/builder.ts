@@ -1,7 +1,7 @@
 import { CelExpressionError, compileCelBuilder, convertToCelValue, type CelBuilderVariables, type CelCallVariables, type CompiledCelExpression } from '../cel'
 import { parseOutcomePayload, parseProviderOutcome } from '../outcomeSchema'
 import { TEST_CEL_EXPRESSION_TOOL_NAME } from '../tools/builtin'
-import type { BuilderSource } from './memorySchema'
+import type { BuilderSource } from './builderSchema'
 import type { BuilderStep, BuiltOutcome, OutcomeBuilder, OutcomeCheckContext } from './types'
 
 // Later expressions read a step's result as `steps.<name>`, which needs a plain identifier.
