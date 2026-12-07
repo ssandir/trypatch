@@ -53,7 +53,7 @@ export async function runAiInvestigation<S extends Schema, C> (
         ? investigationBehavior.sanitizeArgs(ctx.args)
         : ctx.args
     const schemaOptions = outcomeSchemaOptions(options)
-    const prompts = buildInvestigationPrompt(ctx, sanitizedArgs, investigationBehavior)
+    const prompts = await buildInvestigationPrompt(ctx, sanitizedArgs, investigationBehavior, logger)
     const celVariables = memory ? buildCelCallVariables(ctx, sanitizedArgs) : undefined
     const toolset = new InvestigationToolset({
         investigationTools: createInvestigationToolbox({

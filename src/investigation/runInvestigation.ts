@@ -47,7 +47,7 @@ export async function runInvestigation<
     let signal: AbortSignal | undefined
 
     try {
-        const investigationContext = buildInvestigationContext(error, methodDescriptor, receiver, args, timing)
+        const investigationContext = buildInvestigationContext(error, methodDescriptor, receiver, args, timing, options.deployContext)
         await options.onInvestigationStart?.(investigationContext)
         signal = options.getSignal?.(investigationContext)
         return await investigateError(investigationContext, options, logger, signal, memory)

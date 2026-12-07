@@ -13,6 +13,15 @@ describe('buildInvestigationContext', () => {
         expect(ctx.args).toEqual(['card-1'])
     })
 
+    it('should carry the deploy context only when set', () => {
+        const deployContext = { commit: '3f2a9c1' }
+
+        expect(buildInvestigationContext(new Error('x'), mockMethodDescriptor('charge'), undefined, [], mockCallTiming(), deployContext).deployContext)
+            .toBe(deployContext)
+        expect(buildInvestigationContext(new Error('x'), mockMethodDescriptor('charge'), undefined, [], mockCallTiming()))
+            .not.toHaveProperty('deployContext')
+    })
+
     it('should carry the method source from the method descriptor', () => {
         const descriptor: MethodDescriptor = {
             ...mockMethodDescriptor('charge'),
