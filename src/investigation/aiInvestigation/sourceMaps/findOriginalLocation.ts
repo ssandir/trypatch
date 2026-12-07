@@ -94,10 +94,14 @@ function parseSourceMap (mapJson: string, mapLocation: string): SourceMap {
     return new SourceMap(payload)
 }
 
+// @types/node's SourceMapPayload leaves out indexed maps (`sections` instead of `mappings`), which Node's SourceMap reads too.
 function isSourceMapPayload (value: unknown): value is SourceMapPayload {
-    return typeof value === 'object' && value !== null
-        && 'sources' in value && Array.isArray(value.sources)
-        && 'mappings' in value && typeof value.mappings === 'string'
+    if (typeof value !== 'object' || value === null) {
+        return false
+    }
+    const isIndexedMap = 'sections' in value && Array.isArray(value.sections)
+    const isPlainMap = 'sources' in value && Array.isArray(value.sources) && 'mappings' in value && typeof value.mappings === 'string'
+    return isIndexedMap || isPlainMap
 }
 
 function decodeDataUrl (dataUrl: string): string {

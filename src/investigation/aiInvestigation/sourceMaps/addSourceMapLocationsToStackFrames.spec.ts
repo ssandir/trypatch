@@ -47,6 +47,7 @@ describe('addSourceMapLocationsToStackFrames', () => {
         ['an inline source map', { mapSource: '../src/client.ts', sourceMap: 'inline' }, '../src/client.ts'],
         ['a source map file without a sourceMappingURL comment', { mapSource: '../src/client.ts', sourceMap: 'fileWithoutComment' }, '../src/client.ts'],
         ['a sourceRoot', { mapSource: 'client.ts', sourceMap: 'file', sourceRoot: '../src' }, '../src/client.ts'],
+        ['an indexed source map', { mapSource: '../src/client.ts', sourceMap: 'file', indexed: true }, '../src/client.ts'],
         ['a bundler URL source', { mapSource: 'webpack://app/./src/client.ts', sourceMap: 'file', sourceRoot: '../src' }, 'webpack://app/./src/client.ts'],
     ] as const)('should read %s', async (_case, options, expectedSource) => {
         const compiledFile = path.join(appDirectory, 'client.js')
