@@ -1,5 +1,9 @@
 # TryPatch
 
+[![npm](https://img.shields.io/npm/v/@ssandir/trypatch)](https://www.npmjs.com/package/@ssandir/trypatch)
+[![CI](https://github.com/ssandir/trypatch/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ssandir/trypatch/actions/workflows/ci.yml?query=branch%3Amain)
+[![license](https://img.shields.io/npm/l/@ssandir/trypatch)](LICENSE)
+
 [`@ssandir/trypatch`](https://github.com/ssandir/trypatch) · [Docs](https://trypatch.dev/docs/)
 
 **Production-ready error recovery.** When a method fails, `@trypatch` investigates the error immediately at runtime and returns the value the method should have returned, by running your tools or having the AI build it. Sensitive data stays local. If no correct value can be produced, the method rethrows its original error. Fully customizable behavior.
