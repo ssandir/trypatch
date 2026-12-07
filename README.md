@@ -18,7 +18,9 @@
 npm install @ssandir/trypatch zod
 ```
 
-Requires Node.js 22.12 or later. Zod schemas work with `zod` `^3.25.76` or `^4.1.8`, imported from `zod/v4`. [Schemas](docs/schemas.md)
+Requires Node.js 22.12 or later, and TypeScript 5.0 or later in TypeScript projects. Standard (stage-3) and legacy `experimentalDecorators` both work. [Decorator dialects](docs/recovery.md#return-types-and-decorator-dialects)
+
+Zod schemas work with `zod` `^3.25.76` or `^4.1.8`, imported from `zod/v4`. [Schemas](docs/schemas.md)
 
 ## Quick start
 
