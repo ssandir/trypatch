@@ -468,6 +468,7 @@ describe('runInvestigation', () => {
                             apiKey: 'test-key',
                         },
                         customErrors: [{
+                            name: 'RetryableError',
                             errorConstructor: RetryableError,
                             errorParameterSchema: z.object({ reason: z.string() }),
                             propagate: true,
@@ -507,6 +508,7 @@ describe('runInvestigation', () => {
                             apiKey: 'test-key',
                         },
                         customErrors: [{
+                            name: 'RetryableError',
                             errorConstructor: RetryableError,
                             errorParameterSchema: z.object({ reason: z.string() }),
                         }],

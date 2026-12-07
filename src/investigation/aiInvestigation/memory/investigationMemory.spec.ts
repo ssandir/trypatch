@@ -580,7 +580,7 @@ describe('InvestigationMemory', () => {
             memory: { matcher: 'error.status == 429', builder: builderWithoutSteps('{"type": "error", "error": "RateLimitedError", "errorSchema": {}}') },
         }))
         const memory = createMemory(1)
-        const customErrors = [{ errorConstructor: RateLimitedError }]
+        const customErrors = [{ name: 'RateLimitedError', errorConstructor: RateLimitedError }]
 
         await expect(callFailingWith(memory, 429, [{ qty: 3 }], { customErrors })).rejects.toThrow(RateLimitedError)
         await expect(callFailingWith(memory, 429, [{ qty: 3 }], { customErrors })).rejects.toThrow(RateLimitedError)

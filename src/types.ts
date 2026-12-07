@@ -300,6 +300,8 @@ export type ResultTool<ResultSchema extends Schema = Schema, ToolContext = unkno
  * @group Options
  */
 export type CustomErrorDefinition<ParameterSchema extends Schema = Schema> = {
+    /** Identifies this error to the AI and in remembered outcomes; must be unique among `customErrors`. */
+    name: string
     /** Will be called with a parameter matching the errorParameterSchema. */
     errorConstructor: new (param: SchemaInfer<ParameterSchema>) => Error
     /** Optional description for the AI to understand when to return this error. */

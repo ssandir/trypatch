@@ -19,8 +19,8 @@ export function errorOutcomeVariant (definition: CustomErrorDefinition) {
         properties: {
             type: { enum: ['error'] },
             ...explanationProperties('why this error is the right outcome for it.'),
-            error: { enum: [definition.errorConstructor.name] },
-            errorSchema: toInputJsonSchema(definition.errorParameterSchema, `customErrors entry ${definition.errorConstructor.name} errorParameterSchema`),
+            error: { enum: [definition.name] },
+            errorSchema: toInputJsonSchema(definition.errorParameterSchema, `customErrors entry ${definition.name} errorParameterSchema`),
         },
         required: ['type', 'explanation', 'error', 'errorSchema'],
         additionalProperties: false,

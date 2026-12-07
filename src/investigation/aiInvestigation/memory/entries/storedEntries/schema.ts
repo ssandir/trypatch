@@ -1,8 +1,8 @@
 import { z } from 'zod/v4'
 import { parseBuilderSource } from '../../../outcomeBuilder'
 
-// Bumped when the stored shape changes, so an older value is dropped instead of misread.
-export const STORED_ENTRIES_VERSION = 3
+// Bumped when the stored shape or meaning changes, so an older value is dropped instead of misread.
+export const STORED_ENTRIES_VERSION = 4
 
 const storedCallSchema = z.object({
     error: z.unknown(),

@@ -226,6 +226,21 @@ describe('trypatch', () => {
             })).toThrow('aiInvestigation.memory.confirmationsRequired must be an integer of at least 1')
         })
 
+        it('should throw when customErrors entries have an empty or shared name', () => {
+            expect(() => trypatch({
+                aiInvestigation: { investigationProvider, customErrors: [{ name: ' ', errorConstructor: class extends Error {} }] },
+            })).toThrow('Every aiInvestigation.customErrors entry needs a non-empty name')
+            expect(() => trypatch({
+                aiInvestigation: {
+                    investigationProvider,
+                    customErrors: [
+                        { name: 'RateLimited', errorConstructor: class extends Error {} },
+                        { name: 'RateLimited', errorConstructor: class extends Error {} },
+                    ],
+                },
+            })).toThrow('aiInvestigation.customErrors has more than one entry named RateLimited')
+        })
+
         it('should throw when created with a JSON Schema that doesn\'t compile', () => {
             // A schema loaded at runtime, which the JSONSchema type can't check.
             const invalidSchema = { type: 'object', properties: { reason: { type: 'strnig' } } } as unknown as JSONSchema
@@ -236,7 +251,7 @@ describe('trypatch', () => {
             expect(() => trypatch({
                 aiInvestigation: {
                     investigationProvider,
-                    customErrors: [{ errorConstructor: class RetryableError extends Error {}, errorParameterSchema: invalidSchema }],
+                    customErrors: [{ name: 'RetryableError', errorConstructor: class RetryableError extends Error {}, errorParameterSchema: invalidSchema }],
                 },
             })).toThrow('customErrors entry RetryableError errorParameterSchema is not a valid JSON Schema')
         })

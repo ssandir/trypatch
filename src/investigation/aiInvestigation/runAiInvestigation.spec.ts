@@ -63,7 +63,7 @@ describe('runAiInvestigation', () => {
         await expect(runAiInvestigation(ctx, {
             investigationProvider,
             investigationBehavior: { allowDirectResultCreation: false },
-            customErrors: [{ errorConstructor: RetryableError }],
+            customErrors: [{ name: 'RetryableError', errorConstructor: RetryableError }],
             onAiInvestigationEnd,
         })).rejects.toThrow('Invalid investigation outcome')
         expect(onAiInvestigationEnd).not.toHaveBeenCalled()
@@ -119,7 +119,7 @@ describe('runAiInvestigation', () => {
 
         await expect(runAiInvestigation(ctx, {
             investigationProvider,
-            customErrors: [{ errorConstructor: RetryableError }],
+            customErrors: [{ name: 'RetryableError', errorConstructor: RetryableError }],
             onAiInvestigationEnd,
         })).rejects.toThrow(RetryableError)
         expect(onAiInvestigationEnd).toHaveBeenCalledWith(ctx, {
