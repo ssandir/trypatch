@@ -29,6 +29,7 @@ describe('buildOutcomeSchema', () => {
 
     const customErrors: CustomErrorDefinition[] = [
         {
+            name: 'RetryableError',
             errorConstructor: class RetryableError extends Error {},
             errorParameterSchema: z.object({ reason: z.string() }),
         },
@@ -75,7 +76,7 @@ describe('buildOutcomeSchema', () => {
     it('should describe a custom error without errorParameterSchema with an empty object errorSchema', () => {
         const schema = buildOutcomeSchema({
             allowDirectResultCreation: false,
-            customErrors: [{ errorConstructor: class StaleCacheError extends Error {} }],
+            customErrors: [{ name: 'StaleCacheError', errorConstructor: class StaleCacheError extends Error {} }],
             ...disableFallbackOutcomes,
         })
         const [variant] = outcomeVariants(schema) as { properties: { errorSchema: unknown } }[]

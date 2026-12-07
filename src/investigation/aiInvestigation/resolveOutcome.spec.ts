@@ -59,10 +59,30 @@ describe('resolveOutcome', () => {
 
         const resolved = await resolveOutcome(
             fromInvestigation({ type: 'error', explanation: 'test explanation', error: 'RetryableError', errorSchema: { reason: 'network blip' } }),
-            { ...noResolutionOptions, customErrors: [{ errorConstructor: RetryableError, errorParameterSchema: z.object({ reason: z.string() }) }] },
+            { ...noResolutionOptions, customErrors: [{ name: 'RetryableError', errorConstructor: RetryableError, errorParameterSchema: z.object({ reason: z.string() }) }] },
         )
 
         expect(resolved).toEqual({ type: 'error', error: new RetryableError({ reason: 'network blip' }), explanation: 'test explanation', source: 'investigation' })
+    })
+
+    it('should construct the custom error the model picked by name when constructor names collide', async () => {
+        // Both classes get the same empty name, like minified classes that share a short name.
+        const createAnonymousErrorClass = () => class extends Error {}
+        const rateLimitedError = createAnonymousErrorClass()
+        const notFoundError = createAnonymousErrorClass()
+
+        const resolved = await resolveOutcome(
+            fromInvestigation({ type: 'error', explanation: 'test explanation', error: 'NotFound', errorSchema: {} }),
+            {
+                ...noResolutionOptions,
+                customErrors: [
+                    { name: 'RateLimited', errorConstructor: rateLimitedError },
+                    { name: 'NotFound', errorConstructor: notFoundError },
+                ],
+            },
+        )
+
+        expect(resolved.type === 'error' && resolved.error).toBeInstanceOf(notFoundError)
     })
 
     it('should construct a custom error without errorParameterSchema with no parameter, whatever the model sent', async () => {
@@ -76,7 +96,7 @@ describe('resolveOutcome', () => {
 
         await resolveOutcome(
             fromInvestigation({ type: 'error', explanation: 'test explanation', error: 'StaleCacheError', errorSchema: { reason: 'ignored' } }),
-            { ...noResolutionOptions, customErrors: [{ errorConstructor: StaleCacheError }] },
+            { ...noResolutionOptions, customErrors: [{ name: 'StaleCacheError', errorConstructor: StaleCacheError }] },
         )
 
         expect(constructedWith).toEqual([undefined])

@@ -57,6 +57,7 @@ void ({
         investigationProvider,
         customErrors: [
             {
+                name: 'CustomRetryableError',
                 errorConstructor: CustomRetryableError,
                 description: 'Thrown when the operation can be retried',
                 errorParameterSchema: zodErrorSchema,
@@ -88,6 +89,7 @@ void ({
         investigationProvider,
         customErrors: [
             {
+                name: 'JsonSchemaError',
                 errorConstructor: JsonSchemaError,
                 description: 'Error from JSON Schema definition',
                 errorParameterSchema: jsonSchemaErrorSchema,

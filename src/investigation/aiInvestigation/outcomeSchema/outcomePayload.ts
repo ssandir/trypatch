@@ -14,7 +14,7 @@ export function parseOutcomePayload<S extends Schema, ResultToolLike extends Pic
 ): ParsedOutcomePayload<S, ResultToolLike> {
     switch (outcome.type) {
         case 'error': {
-            const definition = customErrors?.find(candidate => candidate.errorConstructor.name === outcome.error)
+            const definition = customErrors?.find(candidate => candidate.name === outcome.error)
             if (!definition) {
                 throw new Error(`Investigation returned unregistered custom error: ${outcome.error}`)
             }
