@@ -7,15 +7,16 @@ Bug reports, fixes and improvements are welcome. For anything bigger than a smal
 Requires Node 22.12+.
 
 ```bash
+cd js
 npm install
 npm run e2e:setup
 ```
 
-`npm install` also installs a pre-commit hook that lints the staged files and type-checks the project. `npm run e2e:setup` builds the library and installs it into `e2e/`, which root `npm run lint` needs. It makes no provider calls.
+`npm install` also installs a pre-commit hook that lints the staged files and type-checks the project. `npm run e2e:setup` builds the library and installs it into `js/e2e/`, which `npm run lint` needs. It makes no provider calls.
 
 ## Checks
 
-Run these before opening a pull request; CI runs the same ones:
+Run these in `js/` before opening a pull request; CI runs the same ones:
 
 ```bash
 npm run build
@@ -26,11 +27,11 @@ npm test
 
 `npm run lint` is part of type safety here, not just style: type-aware ESLint rules catch mistakes `tsc` lets through.
 
-[AGENTS.md](AGENTS.md) describes how the library is put together and the conventions the code follows.
+[js/AGENTS.md](js/AGENTS.md) describes how the library is put together and the conventions the code follows.
 
 ## End-to-end tests
 
-`e2e/` runs real investigations against Claude, so it costs money and isn't part of `npm test`. Maintainers run it on pull requests when a change needs it. If you have your own Anthropic API key, [e2e/README.md](e2e/README.md) explains how to run it locally.
+`js/e2e/` runs real investigations against Claude, so it costs money and isn't part of `npm test`. Maintainers run it on pull requests when a change needs it. If you have your own Anthropic API key, [js/e2e/README.md](js/e2e/README.md) explains how to run it locally.
 
 ## Pull requests
 

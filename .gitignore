@@ -44,6 +44,6 @@ lerna-debug.log*
 # Package archive
 *.tgz
 
-# e2e (see e2e/AGENTS.md)
-e2e/.pack/
-e2e/output/
+# e2e (see js/e2e/AGENTS.md)
+js/e2e/.pack/
+js/e2e/output/

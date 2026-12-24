@@ -2,23 +2,23 @@
 
 **This folder is vibecoded.** It was generated with an AI assistant to check that `@ssandir/trypatch` works against real providers and to show what an investigation actually receives. It has not been reviewed to the library's standards and is not a reference for how library code should look.
 
-## Rules that differ from the root
+## Rules that differ from the library
 
-- The root `AGENTS.md` conventions (comment policy, types in `types.ts`, logging format, test layout) **do not apply here**. Don't copy patterns from this folder into `src/`, and don't "fix" this folder to match `src/` unless asked.
-- Root `npm run lint` **does** cover this folder (type-aware, using `e2e/tsconfig.json`), so code here must pass it. That needs `e2e/node_modules` installed: run `npm --prefix e2e run setup` after building the root.
-- Import the library only as `@ssandir/trypatch`, never from `../src`. The point is to exercise the packed tarball a consumer installs: `scripts/setup.mjs` runs `npm pack` on the root and installs the result from `.pack/trypatch.tgz`. There's no lockfile here (`package-lock=false`), since the tarball's contents change on every build and a lockfile would pin its integrity hash; this also means the library's dependencies resolve fresh, like for a consumer installing today.
-- Each run makes real, paid API calls. Don't run it in loops, and don't add it to the root `npm test`.
+- The library's `AGENTS.md` conventions (comment policy, types in `types.ts`, logging format, test layout) **do not apply here**. Don't copy patterns from this folder into `src/`, and don't "fix" this folder to match `src/` unless asked.
+- The library's `npm run lint` **does** cover this folder (type-aware, using `e2e/tsconfig.json`), so code here must pass it. That needs `e2e/node_modules` installed: run `npm --prefix e2e run setup` after building the library.
+- Import the library only as `@ssandir/trypatch`, never from `../src`. The point is to exercise the packed tarball a consumer installs: `scripts/setup.mjs` runs `npm pack` on the library and installs the result from `.pack/trypatch.tgz`. There's no lockfile here (`package-lock=false`), since the tarball's contents change on every build and a lockfile would pin its integrity hash; this also means the library's dependencies resolve fresh, like for a consumer installing today.
+- Each run makes real, paid API calls. Don't run it in loops, and don't add it to the library's `npm test`.
 - A missing `ANTHROPIC_API_KEY` must fail the run, not skip it: a skipped e2e reads as a pass.
 - CI runs this only when the repository owner comments `[e2e]` on a PR (`.github/workflows/e2e.yml`); never make it run automatically on push or PR events.
 
 ## Running
 
 ```bash
-cd e2e
+cd js/e2e
 npm test
 ```
 
-`npm test -- <name>` runs only the named `<name>.e2e.ts` files (`scripts/test.mjs`; with no names it runs every `*.e2e.ts`). `pretest` builds the root, repacks and reinstalls the tarball, and type-checks this folder. The key comes from the environment or `e2e/.env` (gitignored).
+`npm test -- <name>` runs only the named `<name>.e2e.ts` files (`scripts/test.mjs`; with no names it runs every `*.e2e.ts`). `pretest` builds the library, repacks and reinstalls the tarball, and type-checks this folder. The key comes from the environment or `e2e/.env` (gitignored).
 
 ## Layout
 

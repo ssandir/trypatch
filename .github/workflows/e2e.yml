@@ -1,6 +1,6 @@
 name: E2E
 
-# Comment "[e2e]" on a PR to run e2e/ against real providers. It makes paid API calls, so it never
+# Comment "[e2e]" on a PR to run js/e2e/ against real providers. It makes paid API calls, so it never
 # runs on its own. The result shows up as an "e2e" status on the PR's head commit.
 on:
   issue_comment:
@@ -55,8 +55,9 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - run: npm ci
-      - run: npm --prefix e2e test
+          cache-dependency-path: js/package-lock.json
+      - run: npm --prefix js ci
+      - run: npm --prefix js/e2e test
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 
@@ -64,7 +65,7 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           name: e2e-reports
-          path: e2e/output/
+          path: js/e2e/output/
           if-no-files-found: ignore
 
       - name: Report result

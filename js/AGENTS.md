@@ -3,7 +3,7 @@
 Standalone TypeScript library (Node 22.12+) that exposes a method decorator for wrapping function execution with error handling.
 
 ```bash
-cd trypatch
+cd js
 npm install
 npm run build
 npm run type-check
@@ -14,7 +14,7 @@ npm run lint
 Or from the repo root with `--prefix`:
 
 ```bash
-npm --prefix trypatch run <script>
+npm --prefix js run <script>
 ```
 
 Consumers can depend on it via a `file:` reference in their `package.json`:
@@ -25,7 +25,7 @@ The AI SDK is ESM-only; `jest.config.cjs` lists it among the ESM dependencies th
 
 ## e2e
 
-`e2e/` is a vibecoded harness that runs real provider calls against the packed tarball; it has its own `AGENTS.md` and README, and its code is not a style reference for `src/`. It is not part of `npm test`, but root `npm run lint` covers it and needs `npm run e2e:setup` first.
+`e2e/` is a vibecoded harness that runs real provider calls against the packed tarball; it has its own `AGENTS.md` and README, and its code is not a style reference for `src/`. It is not part of `npm test`, but the library's `npm run lint` covers it and needs `npm run e2e:setup` first.
 
 ## Documentation
 
@@ -44,7 +44,7 @@ Describe behavior consumers can observe (what callers get, what's logged, what c
 
 ## Type-checking
 
-`tsc` does not reject `await` on non-Promise values; type-aware ESLint (`@typescript-eslint/await-thenable`) catches those, so `npm run lint` is part of type safety, not just style. The `type-check` script runs `tsc` only. A husky pre-commit hook (installed by `npm install` through the `prepare` script; config in `lint-staged.config.js`) runs `lint:fix` on staged files and `type-check` on the whole project.
+`tsc` does not reject `await` on non-Promise values; type-aware ESLint (`@typescript-eslint/await-thenable`) catches those, so `npm run lint` is part of type safety, not just style. The `type-check` script runs `tsc` only. A husky pre-commit hook (`.husky/` in the repo root, installed by `npm install` through the `prepare` script; config in `lint-staged.config.js`) runs `lint:fix` on staged files and `type-check` on the whole project.
 
 ## Logging
 

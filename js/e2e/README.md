@@ -27,7 +27,7 @@ With `memory.confirmationsRequired: 2`, the first failure is investigated and th
 Requires Node 22.12+ and an Anthropic API key.
 
 ```bash
-cd e2e
+cd js/e2e
 echo 'ANTHROPIC_API_KEY=sk-ant-...' > .env
 npm test
 ```

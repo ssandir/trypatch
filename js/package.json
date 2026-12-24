@@ -26,7 +26,8 @@
     "homepage": "https://trypatch.dev",
     "repository": {
         "type": "git",
-        "url": "git+https://github.com/ssandir/trypatch.git"
+        "url": "git+https://github.com/ssandir/trypatch.git",
+        "directory": "js"
     },
     "bugs": {
         "url": "https://github.com/ssandir/trypatch/issues"
@@ -66,7 +67,7 @@
         "lint:fix": "eslint --max-warnings 0 --fix --no-warn-ignored",
         "lint:inspect": "eslint --inspect-config",
         "type-check": "tsc --project tsconfig.json --pretty --noEmit && tsc --project examples/tsconfig.json --pretty --noEmit",
-        "prepare": "husky",
+        "prepare": "cd .. && husky",
         "e2e:setup": "npm run build && npm --prefix e2e run setup",
         "docs:check": "typedoc --emit none",
         "docs:md": "typedoc"

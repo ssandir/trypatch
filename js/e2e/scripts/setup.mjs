@@ -1,4 +1,4 @@
-// Packs the already-built root package and installs that tarball, so the e2e test runs against
+// Packs the already-built library and installs that tarball, so the e2e test runs against
 // exactly what npm consumers get. The tarball path is fixed so package.json doesn't change per version.
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, renameSync, rmSync } from 'node:fs'
