@@ -1,0 +1,221 @@
+[
+    {
+        "name": "returns the model's result",
+        "calls": [
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 4 }, "outcome": { "type": "result", "source": "investigation" } }
+            }
+        ],
+        "providerReplies": [{ "answer": { "outcome": { "type": "result", "result": { "price": 4 }, "explanation": "because" } } }],
+        "expected": { "providerRequests": 1, "toolRuns": [] }
+    },
+    {
+        "name": "accepts a whole number written with a decimal point",
+        "calls": [
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 4 }, "outcome": { "type": "result", "source": "investigation" } }
+            }
+        ],
+        "providerReplies": [{ "text": "{\"outcome\": {\"type\": \"result\", \"explanation\": \"because\", \"result\": {\"price\": 4.0}}}" }],
+        "expected": { "providerRequests": 1, "toolRuns": [] }
+    },
+    {
+        "name": "keeps large and fractional numbers exact",
+        "calls": [
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 12345678901.125 }, "outcome": { "type": "result", "source": "investigation" } }
+            }
+        ],
+        "providerReplies": [{ "answer": { "outcome": { "type": "result", "result": { "price": 12345678901.125 }, "explanation": "because" } } }],
+        "expected": { "providerRequests": 1, "toolRuns": [] }
+    },
+    {
+        "name": "keeps Unicode and quotes in text",
+        "calls": [
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 1, "note": "žluť 🎉 \u2028 \"quoted\"" }, "outcome": { "type": "result", "source": "investigation" } }
+            }
+        ],
+        "providerReplies": [{ "answer": { "outcome": { "type": "result", "result": { "price": 1, "note": "žluť 🎉 \u2028 \"quoted\"" }, "explanation": "because" } } }],
+        "expected": { "providerRequests": 1, "toolRuns": [] }
+    },
+    {
+        "name": "rethrows the original error when the result doesn't fit the schema",
+        "calls": [
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": { "throws": "originalError", "outcome": { "type": "error", "source": "investigation", "error": {} } }
+            }
+        ],
+        "providerReplies": [{ "answer": { "outcome": { "type": "result", "result": { "price": "cheap" }, "explanation": "because" } } }],
+        "expected": { "providerRequests": 1, "toolRuns": [] }
+    },
+    {
+        "name": "returns the value of the result tool the model picks",
+        "calls": [
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 20 }, "outcome": { "type": "result", "source": "investigation" } }
+            }
+        ],
+        "providerReplies": [{ "answer": { "outcome": { "type": "resultTool", "toolName": "list_price", "input": { "qty": 2 }, "explanation": "because" } } }],
+        "expected": { "providerRequests": 1, "toolRuns": [{ "tool": "list_price", "input": { "qty": 2 } }] }
+    },
+    {
+        "name": "rethrows the original error when the result tool fails",
+        "toolResults": { "list_price": [{ "throws": "price service down" }] },
+        "calls": [
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": {
+                    "throws": "originalError",
+                    "outcome": { "type": "error", "source": "investigation", "error": { "name": "ToolFailure", "message": "price service down" } }
+                }
+            }
+        ],
+        "providerReplies": [{ "answer": { "outcome": { "type": "resultTool", "toolName": "list_price", "input": { "qty": 2 }, "explanation": "because" } } }],
+        "expected": { "providerRequests": 1, "toolRuns": [{ "tool": "list_price", "input": { "qty": 2 } }] }
+    },
+    {
+        "name": "doesn't run a result tool with input that doesn't fit",
+        "calls": [
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": { "throws": "originalError", "outcome": { "type": "error", "source": "investigation", "error": {} } }
+            }
+        ],
+        "providerReplies": [{ "answer": { "outcome": { "type": "resultTool", "toolName": "list_price", "input": { "qty": "many" }, "explanation": "because" } } }],
+        "expected": { "providerRequests": 1, "toolRuns": [] }
+    },
+    {
+        "name": "propagates a fatal error from a result tool",
+        "toolResults": { "list_price": [{ "throwsFatalError": "misconfigured" }] },
+        "calls": [
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": {
+                    "throws": { "name": "TrypatchFatalError", "message": "misconfigured" },
+                    "outcome": { "type": "error", "source": "investigation", "error": { "name": "TrypatchFatalError", "message": "misconfigured" } }
+                }
+            }
+        ],
+        "providerReplies": [{ "answer": { "outcome": { "type": "resultTool", "toolName": "list_price", "input": { "qty": 2 }, "explanation": "because" } } }],
+        "expected": { "providerRequests": 1, "toolRuns": [{ "tool": "list_price", "input": { "qty": 2 } }] }
+    },
+    {
+        "name": "throws a custom error that propagates",
+        "calls": [
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": {
+                    "throws": { "name": "OutOfStock", "parameter": { "sku": "A1" } },
+                    "outcome": { "type": "error", "source": "investigation", "error": { "name": "OutOfStock", "parameter": { "sku": "A1" } } }
+                }
+            }
+        ],
+        "providerReplies": [{ "answer": { "outcome": { "type": "error", "error": "OutOfStock", "errorSchema": { "sku": "A1" }, "explanation": "because" } } }],
+        "expected": { "providerRequests": 1, "toolRuns": [] }
+    },
+    {
+        "name": "only reports a custom error that doesn't propagate",
+        "calls": [
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": { "throws": "originalError", "outcome": { "type": "error", "source": "investigation", "error": { "name": "NotForSale" } } }
+            }
+        ],
+        "providerReplies": [{ "answer": { "outcome": { "type": "error", "error": "NotForSale", "errorSchema": {}, "explanation": "because" } } }],
+        "expected": { "providerRequests": 1, "toolRuns": [] }
+    },
+    {
+        "name": "rethrows the original error when a custom error's parameter doesn't fit",
+        "calls": [
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": { "throws": "originalError", "outcome": { "type": "error", "source": "investigation", "error": {} } }
+            }
+        ],
+        "providerReplies": [{ "answer": { "outcome": { "type": "error", "error": "OutOfStock", "errorSchema": { "sku": 5 }, "explanation": "because" } } }],
+        "expected": { "providerRequests": 1, "toolRuns": [] }
+    },
+    {
+        "name": "reports that the model can't determine a result",
+        "calls": [
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": {
+                    "throws": "originalError",
+                    "outcome": { "type": "error", "source": "investigation", "error": { "name": "TrypatchCannotDetermineError", "message": "no data" } }
+                }
+            }
+        ],
+        "providerReplies": [{ "answer": { "outcome": { "type": "cannotDetermine", "reason": "no data", "explanation": "because" } } }],
+        "expected": { "providerRequests": 1, "toolRuns": [] }
+    },
+    {
+        "name": "reports that the model is uncertain",
+        "calls": [
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": {
+                    "throws": "originalError",
+                    "outcome": { "type": "error", "source": "investigation", "error": { "name": "TrypatchUncertainResultError", "message": "two prices" } }
+                }
+            }
+        ],
+        "providerReplies": [{ "answer": { "outcome": { "type": "uncertain", "reason": "two prices", "explanation": "because" } } }],
+        "expected": { "providerRequests": 1, "toolRuns": [] }
+    },
+    {
+        "name": "reports that no outcome applies",
+        "calls": [
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": {
+                    "throws": "originalError",
+                    "outcome": { "type": "error", "source": "investigation", "error": { "name": "TrypatchNoApplicableOutcomeError", "message": "none fit" } }
+                }
+            }
+        ],
+        "providerReplies": [{ "answer": { "outcome": { "type": "noApplicableOutcome", "reason": "none fit", "explanation": "because" } } }],
+        "expected": { "providerRequests": 1, "toolRuns": [] }
+    },
+    {
+        "name": "rejects an outcome type that is turned off",
+        "options": { "investigationBehavior": { "allowDirectResultCreation": false } },
+        "calls": [{ "order": { "qty": 3 }, "error": { "status": 429 }, "expected": { "throws": "originalError", "outcome": null } }],
+        "providerReplies": [{ "answer": { "outcome": { "type": "result", "result": { "price": 1 }, "explanation": "because" } } }],
+        "expected": { "providerRequests": 1, "toolRuns": [] }
+    },
+    {
+        "name": "rejects a reply that isn't JSON",
+        "calls": [{ "order": { "qty": 3 }, "error": { "status": 429 }, "expected": { "throws": "originalError", "outcome": null } }],
+        "providerReplies": [{ "text": "Sorry, I can't help with that." }],
+        "expected": { "providerRequests": 1, "toolRuns": [] }
+    },
+    {
+        "name": "rejects an outcome with an unknown property",
+        "calls": [{ "order": { "qty": 3 }, "error": { "status": 429 }, "expected": { "throws": "originalError", "outcome": null } }],
+        "providerReplies": [{ "answer": { "outcome": { "type": "result", "result": { "price": 1 }, "confidence": 1, "explanation": "because" } } }],
+        "expected": { "providerRequests": 1, "toolRuns": [] }
+    }
+]

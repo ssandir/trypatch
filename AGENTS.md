@@ -4,6 +4,8 @@ Recovers failed function calls at runtime. Each language has its own folder with
 
 - [`js/`](js/AGENTS.md): the JavaScript and TypeScript library, `@ssandir/trypatch` on npm
 
+[`spec/`](spec/README.md) has the cases every language's library must pass.
+
 ## Documentation
 
 - Consumer docs state each fact once.
