@@ -55,7 +55,7 @@ jobs:
           # Commit hooks are for local development; lint-staged would need node_modules here.
           HUSKY: 0
         run: |
-          tag=$(npm --prefix js version "$BUMP" --no-git-tag-version)
+          tag="js-$(npm --prefix js version "$BUMP" --no-git-tag-version)"
           branch="release/$tag"
           git switch -c "$branch"
           # Runners have no git identity; use the Actions bot's.

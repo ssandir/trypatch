@@ -1,0 +1,17 @@
+# trypatch
+
+Recovers failed function calls at runtime. Each language has its own folder with its own `AGENTS.md`; read that one before working there:
+
+- [`js/`](js/AGENTS.md): the JavaScript and TypeScript library, `@ssandir/trypatch` on npm
+
+## Documentation
+
+- Consumer docs state each fact once.
+- They describe behavior consumers can observe (what callers get, what's logged, what callbacks receive), not internals they never see. Internals belong in the language's `AGENTS.md`.
+
+## CI and releases
+
+- The ruleset for `main` requires the checks in `ci.yml` by name, so a pull request can't merge when a job was renamed or skipped by a path filter.
+- Release tags carry the language: `js-v1.2.3`. Tags up to `v0.8.0` are JavaScript releases from before that.
+- `prepare-release.yml` opens a release pull request, and merging it makes `release.yml` publish. npm only accepts releases from a workflow with that file name.
+- `release.yml` skips a version whose tag already exists, so never create a release tag by hand.
