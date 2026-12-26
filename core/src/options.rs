@@ -1,9 +1,10 @@
 //! A decorated function's options, named as in the JavaScript library.
 use crate::json_text;
 use crate::outcome::answer_schema::build_answer_schema;
+use crate::providers::check_requests_can_be_written;
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -22,6 +23,10 @@ pub struct Options {
 #[serde(tag = "provider", rename_all = "kebab-case")]
 pub enum ProviderOptions {
     Claude(ClaudeOptions),
+    #[serde(rename = "openai")]
+    OpenAi(OpenAiOptions),
+    #[serde(rename = "openai-compatible")]
+    OpenAiCompatible(OpenAiCompatibleOptions),
 }
 
 #[derive(Deserialize)]
@@ -32,6 +37,33 @@ pub struct ClaudeOptions {
     #[serde(rename = "baseURL")]
     pub base_url: Option<String>,
     pub api_version: Option<String>,
+    pub max_tokens: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OpenAiOptions {
+    pub api_key: String,
+    pub model: Option<String>,
+    #[serde(rename = "baseURL")]
+    pub base_url: Option<String>,
+    pub organization: Option<String>,
+    pub project: Option<String>,
+    pub max_tokens: Option<u64>,
+}
+
+/// For any service with an API like OpenAI's Chat Completions.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OpenAiCompatibleOptions {
+    #[serde(rename = "baseURL")]
+    pub base_url: String,
+    pub model: String,
+    pub api_key: Option<String>,
+    #[serde(default)]
+    pub headers: HashMap<String, String>,
+    #[serde(default)]
+    pub supports_structured_outputs: bool,
     pub max_tokens: Option<u64>,
 }
 
@@ -87,6 +119,7 @@ impl CheckedOptions {
         reject_empty_or_repeated_names("custom error", custom_error_names)?;
         let result_tool_names = options.result_tools.iter().map(|tool| &tool.name);
         reject_empty_or_repeated_names("result tool", result_tool_names)?;
+        check_requests_can_be_written(&options.investigation_provider)?;
         Ok(Self {
             answer_schema: build_answer_schema(&options)?,
             options,
@@ -140,6 +173,10 @@ mod tests {
         for (changed, expected) in [
             (json!({}), ""),
             (no_outcome, "AI investigation has no possible outcome"),
+            (
+                json!({ "investigationProvider": { "provider": "openai", "apiKey": "key\n" } }),
+                "Invalid provider options: RequestError: failed to parse header value",
+            ),
             (
                 json!({ "customErrors": [{ "name": " " }] }),
                 "Every custom error needs a non-empty name",

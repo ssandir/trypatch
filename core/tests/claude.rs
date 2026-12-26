@@ -51,7 +51,7 @@ fn claude_reply(text: &str, stop_reason: &str) -> Value {
         "stop_sequence": null,
         "usage": { "input_tokens": 1, "output_tokens": 1 },
     });
-    json!({ "response": { "status": 200, "body": body.to_string() } })
+    json!({ "response": { "status": 200, "headers": [], "body": body.to_string() } })
 }
 
 const ANSWER: &str =
@@ -166,20 +166,29 @@ fn uses_no_answer_that_claude_didnt_finish() {
 }
 
 #[test]
-fn says_why_there_is_no_answer() {
-    for (reply, expected) in [
-        (
-            json!({ "response": { "status": 401, "body": "invalid x-api-key" } }),
-            "The provider answered with HTTP 401: invalid x-api-key",
-        ),
-        (
-            json!({ "noResponse": "connection refused" }),
-            "The provider didn't answer: connection refused",
-        ),
-    ] {
+fn gives_up_at_once_when_claude_rejects_the_request() {
+    let rejected =
+        json!({ "response": { "status": 401, "headers": [], "body": "invalid x-api-key" } });
+    assert_eq!(
+        step_after(rejected),
+        json!({ "type": "failed", "message": "The provider answered with HTTP 401: invalid x-api-key" })
+    );
+}
+
+#[test]
+fn sends_the_same_request_twice_more_when_there_is_no_response() {
+    let mut investigation = start_investigation(json!({}));
+    let request = next_step(&mut investigation, None);
+    let no_response = json!({ "noResponse": "connection refused" });
+    for milliseconds in [2000, 4000] {
         assert_eq!(
-            step_after(reply),
-            json!({ "type": "failed", "message": expected })
+            next_step(&mut investigation, Some(no_response.clone())),
+            json!({ "type": "wait", "milliseconds": milliseconds })
         );
+        assert_eq!(next_step(&mut investigation, Some(Value::Null)), request);
     }
+    assert_eq!(
+        next_step(&mut investigation, Some(no_response)),
+        json!({ "type": "failed", "message": "The provider didn't answer: connection refused" })
+    );
 }

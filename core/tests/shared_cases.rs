@@ -1,4 +1,4 @@
-//! Runs the cases in `../spec` with a simulated language library that also plays Claude.
+//! Runs the cases in `../spec` with a simulated language library that also plays the provider.
 #![allow(clippy::unwrap_used)]
 use serde_json::{Value, json};
 use std::fs::read_to_string;
@@ -6,10 +6,7 @@ use trypatch_core::api::DecoratedFunction;
 
 /// What the core can't do yet.
 const TOPICS_NOT_BUILT_YET: [&str; 3] = ["memory", "redaction", "tools"];
-const CASES_NOT_BUILT_YET: [&str; 2] = [
-    "retries when the provider is overloaded",
-    "gives up after two retries",
-];
+const PROVIDERS: [&str; 3] = ["claude", "openai", "openai-compatible"];
 const TOPICS: [&str; 5] = ["memory", "outcomes", "providerErrors", "redaction", "tools"];
 
 fn read_spec(path: &str) -> Value {
@@ -42,6 +39,7 @@ fn fits(schema: &Value, value: &Value) -> bool {
 }
 
 struct SimulatedLibrary<'a> {
+    provider: &'a str,
     decorated_function: &'a Value,
     case: &'a Value,
     provider_requests: usize,
@@ -51,13 +49,22 @@ struct SimulatedLibrary<'a> {
 
 impl SimulatedLibrary<'_> {
     fn core_options(&self) -> Value {
-        let mut provider = json!({ "provider": "claude", "apiKey": "key" });
+        let mut provider_options = match self.provider {
+            "openai-compatible" => json!({
+                "baseURL": "http://localhost/v1",
+                "model": "llama",
+                "supportsStructuredOutputs": true,
+            }),
+            _ => json!({ "apiKey": "key" }),
+        };
+        provider_options["provider"] = json!(self.provider);
         if let Some(changed) = self.case["options"]["investigationProvider"].as_object() {
-            provider.as_object_mut().unwrap().extend(changed.clone());
+            let provider_options = provider_options.as_object_mut().unwrap();
+            provider_options.extend(changed.clone());
         }
         let behavior = self.case["options"].get("investigationBehavior");
         json!({
-            "investigationProvider": provider,
+            "investigationProvider": provider_options,
             "investigationBehavior": behavior.unwrap_or(&json!({})),
             "resultSchema": self.decorated_function["resultSchema"],
             "customErrors": without_property(&self.decorated_function["customErrors"], "propagate"),
@@ -88,9 +95,10 @@ impl SimulatedLibrary<'_> {
                 "sendHttpRequest" => {
                     let body = step["body"].as_str().unwrap();
                     let body: Value = serde_json::from_str(body).unwrap();
-                    self.sent_schema = body["output_config"]["format"]["schema"].clone();
-                    self.reply_as_claude()
+                    self.sent_schema = self.find_schema(&body).clone();
+                    self.reply_as_provider()
                 }
+                "wait" => Value::Null,
                 "applyOutcome" => {
                     call_end = self.apply_outcome(&step["outcome"], &step["source"]);
                     Value::Null
@@ -102,27 +110,69 @@ impl SimulatedLibrary<'_> {
         }
     }
 
-    fn reply_as_claude(&mut self) -> Value {
+    fn find_schema<'body>(&self, body: &'body Value) -> &'body Value {
+        match self.provider {
+            "claude" => &body["output_config"]["format"]["schema"],
+            "openai" => &body["text"]["format"]["schema"],
+            _ => &body["response_format"]["json_schema"]["schema"],
+        }
+    }
+
+    fn reply_as_provider(&mut self) -> Value {
         let reply = &self.case["providerReplies"][self.provider_requests];
         self.provider_requests += 1;
         if let Some(http_error) = reply.get("httpError") {
-            return json!({ "response": { "status": http_error["status"], "body": http_error["body"] } });
+            let headers = http_error["headers"].as_object().unwrap().iter();
+            return json!({ "response": {
+                "status": http_error["status"],
+                "headers": headers.collect::<Vec<_>>(),
+                "body": http_error["body"],
+            } });
         }
         let text = match reply.get("text") {
             Some(text) => text.clone(),
             None => json!(reply["answer"].to_string()),
         };
-        let body = json!({
-            "id": "msg_1",
-            "type": "message",
-            "role": "assistant",
-            "model": "claude-sonnet-5",
-            "content": [{ "type": "text", "text": text }],
-            "stop_reason": "end_turn",
-            "stop_sequence": null,
-            "usage": { "input_tokens": 1, "output_tokens": 1 },
-        });
-        json!({ "response": { "status": 200, "body": body.to_string() } })
+        let body = match self.provider {
+            "claude" => json!({
+                "id": "msg_1",
+                "type": "message",
+                "role": "assistant",
+                "model": "claude-sonnet-5",
+                "content": [{ "type": "text", "text": text }],
+                "stop_reason": "end_turn",
+                "stop_sequence": null,
+                "usage": { "input_tokens": 1, "output_tokens": 1 },
+            }),
+            "openai" => json!({
+                "id": "resp_1",
+                "object": "response",
+                "created_at": 1,
+                "status": "completed",
+                "model": "gpt-5.5",
+                "output": [{
+                    "type": "message",
+                    "id": "msg_1",
+                    "role": "assistant",
+                    "status": "completed",
+                    "content": [{ "type": "output_text", "text": text, "annotations": [] }],
+                }],
+                "usage": { "input_tokens": 1, "output_tokens": 1, "total_tokens": 2 },
+            }),
+            _ => json!({
+                "id": "chatcmpl-1",
+                "object": "chat.completion",
+                "created": 1,
+                "model": "llama",
+                "choices": [{
+                    "index": 0,
+                    "message": { "role": "assistant", "content": text },
+                    "finish_reason": "stop",
+                }],
+                "usage": { "prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2 },
+            }),
+        };
+        json!({ "response": { "status": 200, "headers": [], "body": body.to_string() } })
     }
 
     fn apply_outcome(&mut self, outcome: &Value, source: &Value) -> Value {
@@ -155,7 +205,7 @@ impl SimulatedLibrary<'_> {
         assert_eq!(
             jsonschema::is_valid(&self.sent_schema, &json!({ "outcome": outcome })),
             payload_fits,
-            "the schema sent to Claude disagrees with the consumer's schemas about {outcome}"
+            "the schema sent to the provider disagrees with the consumer's schemas about {outcome}"
         );
         match result {
             Ok(value) => {
@@ -214,8 +264,9 @@ fn with_listed_properties(error: &Value, listed: &Value) -> Value {
     Value::Object(properties.collect())
 }
 
-fn run(decorated_function: &Value, case: &Value) -> Value {
+fn run(provider: &str, decorated_function: &Value, case: &Value) -> Value {
     let mut library = SimulatedLibrary {
+        provider,
         decorated_function,
         case,
         provider_requests: 0,
@@ -251,20 +302,19 @@ fn behaves_as_the_shared_cases_describe() {
         }
         for case in items(&read_spec(&format!("cases/{topic}"))) {
             let name = case["name"].as_str().unwrap();
-            if CASES_NOT_BUILT_YET.contains(&name) {
-                continue;
-            }
             let calls = items(&case["calls"]).iter();
             let expected = json!({
                 "callEnds": calls.map(|call| &call["expected"]).collect::<Vec<_>>(),
                 "providerRequests": case["expected"]["providerRequests"],
                 "toolRuns": case["expected"]["toolRuns"],
             });
-            let actual = run(&decorated_function, case);
-            if actual != expected {
-                differences.push(format!(
-                    "{name}\n  expected {expected}\n  actual   {actual}"
-                ));
+            for provider in PROVIDERS {
+                let actual = run(provider, &decorated_function, case);
+                if actual != expected {
+                    differences.push(format!(
+                        "{name}, with {provider}\n  expected {expected}\n  actual   {actual}"
+                    ));
+                }
             }
         }
     }

@@ -7,6 +7,7 @@ use std::future::poll_fn;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
+use std::time::Duration;
 
 #[derive(Default)]
 struct StepAndReply {
@@ -23,6 +24,11 @@ pub struct LanguageLibrary {
 impl LanguageLibrary {
     pub async fn send_http_request(&self, request: HttpRequest) -> Result<HttpReply, String> {
         self.ask_for(Step::SendHttpRequest(request)).await
+    }
+
+    pub async fn wait(&self, delay: Duration) -> Result<(), String> {
+        let milliseconds = delay.as_millis();
+        self.ask_for(Step::Wait { milliseconds }).await
     }
 
     pub async fn apply_outcome(

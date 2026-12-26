@@ -19,5 +19,5 @@ cargo fmt
 
 ## Testing
 
-- `tests/shared_cases.rs` runs [`../spec/`](../spec/README.md) with a simulated language library. It lists the cases the core can't pass yet.
-- `tests/claude.rs` checks what the shared cases can't see, such as the request itself.
+- `tests/shared_cases.rs` runs [`../spec/`](../spec/README.md) with a simulated language library, once for each provider. It lists the cases the core can't pass yet.
+- `tests/claude.rs` and `tests/openai.rs` check what the shared cases can't see, such as the request itself.

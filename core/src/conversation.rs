@@ -1,6 +1,6 @@
 //! Asks the model and reads its answer.
 use crate::options::ProviderOptions;
-use crate::providers::{ModelRequest, to_enforceable_schema};
+use crate::providers::{ModelRequest, delay_before_retry, to_enforceable_schema};
 use crate::steps::stepped_investigation::LanguageLibrary;
 use crate::steps::{HttpReply, HttpRequest};
 use serde_json::{Value, json};
@@ -15,7 +15,7 @@ pub async fn ask_model(
     user_prompt: &str,
     answer_schema: &Value,
 ) -> Result<Value, String> {
-    let enforced_schema = to_enforceable_schema(answer_schema);
+    let enforced_schema = to_enforceable_schema(provider, answer_schema);
     let user_prompt = match enforced_schema {
         Some(_) => user_prompt.to_owned(),
         None => format!("{user_prompt}\n\nReturn JSON matching this schema:\n{answer_schema:#}"),
@@ -27,18 +27,31 @@ pub async fn ask_model(
 }
 
 async fn send(library: &LanguageLibrary, request: HttpRequest) -> Result<String, String> {
-    match library.send_http_request(request).await? {
-        HttpReply::Response {
-            status: 200..=299,
-            body,
-        } => Ok(body),
-        HttpReply::Response { status, body } => {
+    let mut retries_made = 0;
+    loop {
+        let failed_reply = match library.send_http_request(request.clone()).await? {
+            HttpReply::Response {
+                status: 200..=299,
+                body,
+                ..
+            } => return Ok(body),
+            failed_reply => failed_reply,
+        };
+        let Some(delay) = delay_before_retry(&failed_reply, retries_made) else {
+            return Err(describe_failure(&failed_reply));
+        };
+        library.wait(delay).await?;
+        retries_made += 1;
+    }
+}
+
+fn describe_failure(failed_reply: &HttpReply) -> String {
+    match failed_reply {
+        HttpReply::Response { status, body, .. } => {
             let shown_body: String = body.chars().take(SHOWN_ERROR_BODY_CHARACTERS).collect();
-            Err(format!(
-                "The provider answered with HTTP {status}: {shown_body}"
-            ))
+            format!("The provider answered with HTTP {status}: {shown_body}")
         }
-        HttpReply::NoResponse(reason) => Err(format!("The provider didn't answer: {reason}")),
+        HttpReply::NoResponse(reason) => format!("The provider didn't answer: {reason}"),
     }
 }
 

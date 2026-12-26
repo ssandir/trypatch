@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 pub enum Step {
     /// The reply is an [`HttpReply`].
     SendHttpRequest(HttpRequest),
+    /// The reply is `null`, once this much time has passed.
+    Wait { milliseconds: u128 },
     /// Check the outcome's payload with the consumer's schemas, run its result tool, and report how the call ends. The
     /// reply is `null`.
     ApplyOutcome {
@@ -21,7 +23,7 @@ pub enum Step {
     Failed { message: String },
 }
 
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct HttpRequest {
     pub method: String,
     pub url: String,
@@ -34,6 +36,7 @@ pub struct HttpRequest {
 pub enum HttpReply {
     Response {
         status: u16,
+        headers: Vec<(String, String)>,
         body: String,
     },
     /// No response arrived, and this is why.

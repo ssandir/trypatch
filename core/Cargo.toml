@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+http = "1.6.0"
 regex = "1.13.2"
 # Pinned exactly because its minor versions change the API.
 rig-core = { version = "=0.47.2", default-features = false }
