@@ -1,0 +1,185 @@
+//! What a language library gets from the core for a function that uses Claude.
+use serde_json::{Value, json};
+use trypatch_core::api::{DecoratedFunction, Investigation};
+
+fn start_investigation(changed_options: Value) -> Investigation {
+    let mut options = json!({
+        "investigationProvider": { "provider": "claude", "apiKey": "key" },
+        "resultSchema": { "type": "number" },
+    });
+    let changed_options = changed_options.as_object().unwrap().clone();
+    options.as_object_mut().unwrap().extend(changed_options);
+    let failed_call = json!({
+        "userPrompt": "What's the price?",
+        "functionKind": "method",
+        "functionName": "getQuote",
+        "startedAt": "2026-12-24T10:00:00.000Z",
+        "durationMs": 12,
+        "arguments": "[]",
+        "error": "Error: 429",
+    });
+    let function = DecoratedFunction::new(&options.to_string()).unwrap();
+    function
+        .start_investigation(&failed_call.to_string())
+        .unwrap()
+}
+
+fn next_step(investigation: &mut Investigation, reply: Option<Value>) -> Value {
+    let reply_json = reply.map(|reply| reply.to_string());
+    serde_json::from_str(&investigation.next_step(reply_json.as_deref())).unwrap()
+}
+
+fn sent_body(request_step: &Value) -> Value {
+    serde_json::from_str(request_step["body"].as_str().unwrap()).unwrap()
+}
+
+/// The step after Claude's reply to the first request.
+fn step_after(reply: Value) -> Value {
+    let mut investigation = start_investigation(json!({}));
+    next_step(&mut investigation, None);
+    next_step(&mut investigation, Some(reply))
+}
+
+fn claude_reply(text: &str, stop_reason: &str) -> Value {
+    let body = json!({
+        "id": "msg_1",
+        "type": "message",
+        "role": "assistant",
+        "model": "claude-sonnet-5",
+        "content": [{ "type": "text", "text": text }],
+        "stop_reason": stop_reason,
+        "stop_sequence": null,
+        "usage": { "input_tokens": 1, "output_tokens": 1 },
+    });
+    json!({ "response": { "status": 200, "body": body.to_string() } })
+}
+
+const ANSWER: &str =
+    r#"{ "outcome": { "type": "result", "explanation": "because", "result": 4 } }"#;
+
+#[test]
+fn asks_claude_with_the_configured_options() {
+    let mut investigation = start_investigation(json!({
+        "investigationProvider": {
+            "provider": "claude",
+            "apiKey": "key",
+            "model": "claude-opus-5-6",
+            "baseURL": "https://proxy.example.com/",
+            "apiVersion": "2030-01-01",
+            "maxTokens": 100,
+        },
+        "investigationBehavior": { "systemPrompt": "You are careful." },
+    }));
+    let step = next_step(&mut investigation, None);
+    assert_eq!(step["type"], "sendHttpRequest");
+    assert_eq!(step["method"], "POST");
+    assert_eq!(step["url"], "https://proxy.example.com/v1/messages");
+    let headers = step["headers"].as_array().unwrap();
+    for header in [
+        json!(["x-api-key", "key"]),
+        json!(["anthropic-version", "2030-01-01"]),
+        json!(["content-type", "application/json"]),
+    ] {
+        assert!(headers.contains(&header), "{header} not in {headers:?}");
+    }
+    let body = sent_body(&step);
+    assert_eq!(body["model"], "claude-opus-5-6");
+    assert_eq!(body["max_tokens"], 100);
+    assert!(body["system"].to_string().contains("You are careful."));
+    assert_eq!(body["messages"].as_array().unwrap().len(), 1);
+    assert!(
+        body["messages"][0]
+            .to_string()
+            .contains("What's the price?")
+    );
+    assert_eq!(body["output_config"]["format"]["type"], "json_schema");
+}
+
+#[test]
+fn offers_only_the_outcomes_the_options_allow() {
+    let sku_schema = json!({ "$defs": { "Sku": { "type": "string" } }, "$ref": "#/$defs/Sku" });
+    let mut investigation = start_investigation(json!({
+        "customErrors": [{ "name": "OutOfStock", "errorParameterSchema": sku_schema }],
+        "resultTools": [{ "name": "list_price", "description": "Returns the list price." }],
+        "investigationBehavior": { "allowUncertainResult": false },
+    }));
+    let body = sent_body(&next_step(&mut investigation, None));
+    let schema = &body["output_config"]["format"]["schema"];
+    let outcomes = &schema["properties"]["outcome"]["anyOf"];
+    let offered: Vec<_> = outcomes
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|outcome| outcome["properties"]["type"]["enum"][0].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        offered,
+        [
+            "error",
+            "resultTool",
+            "result",
+            "cannotDetermine",
+            "noApplicableOutcome"
+        ]
+    );
+    let parameter = &outcomes[0]["properties"]["errorSchema"];
+    assert_eq!(parameter, &json!({ "type": "string" }));
+}
+
+#[test]
+fn sends_a_schema_claude_cant_enforce_in_the_prompt() {
+    let prices_by_product = json!({ "type": "object", "additionalProperties": { "type": "number", "description": "Price by product." } });
+    let mut investigation = start_investigation(json!({ "resultSchema": prices_by_product }));
+    let body = sent_body(&next_step(&mut investigation, None));
+    assert_eq!(body.get("output_config"), None);
+    assert!(body["messages"].to_string().contains("Price by product."));
+
+    let fenced_answer = format!("Here it is:\n```json\n{ANSWER}\n```");
+    let step = next_step(
+        &mut investigation,
+        Some(claude_reply(&fenced_answer, "end_turn")),
+    );
+    assert_eq!(step["type"], "applyOutcome");
+}
+
+#[test]
+fn ends_after_the_outcome_is_applied() {
+    let mut investigation = start_investigation(json!({}));
+    next_step(&mut investigation, None);
+    let outcome = json!({ "type": "result", "explanation": "because", "result": 4 });
+    assert_eq!(
+        next_step(&mut investigation, Some(claude_reply(ANSWER, "end_turn"))),
+        json!({ "type": "applyOutcome", "outcome": outcome, "source": "investigation" })
+    );
+    assert_eq!(
+        next_step(&mut investigation, Some(Value::Null)),
+        json!({ "type": "finished" })
+    );
+}
+
+#[test]
+fn uses_no_answer_that_claude_didnt_finish() {
+    for stop_reason in ["max_tokens", "refusal", "schema_enforcement_failed"] {
+        let step = step_after(claude_reply(ANSWER, stop_reason));
+        assert_eq!(step["type"], "failed", "{stop_reason}: {step}");
+    }
+}
+
+#[test]
+fn says_why_there_is_no_answer() {
+    for (reply, expected) in [
+        (
+            json!({ "response": { "status": 401, "body": "invalid x-api-key" } }),
+            "The provider answered with HTTP 401: invalid x-api-key",
+        ),
+        (
+            json!({ "noResponse": "connection refused" }),
+            "The provider didn't answer: connection refused",
+        ),
+    ] {
+        assert_eq!(
+            step_after(reply),
+            json!({ "type": "failed", "message": expected })
+        );
+    }
+}

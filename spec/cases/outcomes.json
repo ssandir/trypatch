@@ -29,10 +29,10 @@
             {
                 "order": { "qty": 3 },
                 "error": { "status": 429 },
-                "expected": { "returns": { "price": 12345678901.125 }, "outcome": { "type": "result", "source": "investigation" } }
+                "expected": { "returns": { "price": 12345678901.123457 }, "outcome": { "type": "result", "source": "investigation" } }
             }
         ],
-        "providerReplies": [{ "answer": { "outcome": { "type": "result", "result": { "price": 12345678901.125 }, "explanation": "because" } } }],
+        "providerReplies": [{ "answer": { "outcome": { "type": "result", "result": { "price": 12345678901.123457 }, "explanation": "because" } } }],
         "expected": { "providerRequests": 1, "toolRuns": [] }
     },
     {

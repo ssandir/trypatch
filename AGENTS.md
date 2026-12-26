@@ -4,6 +4,8 @@ Recovers failed function calls at runtime. Each language has its own folder with
 
 - [`js/`](js/AGENTS.md): the JavaScript and TypeScript library, `@ssandir/trypatch` on npm
 
+[`core/`](core/AGENTS.md) is the Rust library that will make the decisions for all of them; no language uses it yet.
+
 [`spec/`](spec/README.md) has the cases every language's library must pass.
 
 ## Documentation

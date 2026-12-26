@@ -27,6 +27,14 @@ npm test
 
 `npm run lint` is part of type safety here, not just style: type-aware ESLint rules catch mistakes `tsc` lets through.
 
+Changes in `core/` need [Rust](https://rustup.rs) and a C compiler. Run these in `core/`:
+
+```bash
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
 [js/AGENTS.md](js/AGENTS.md) describes how the library is put together and the conventions the code follows.
 
 ## End-to-end tests
