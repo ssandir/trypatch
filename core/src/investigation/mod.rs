@@ -20,7 +20,7 @@ pub async fn investigate(
     let system_prompt = options.investigation_behavior.system_prompt.as_deref();
     let answer = ask_model(
         &library,
-        &options.investigation_provider,
+        options,
         system_prompt.unwrap_or(DEFAULT_SYSTEM_PROMPT),
         &failed_call.into_user_prompt(),
         answer_schema,

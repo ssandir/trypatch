@@ -1,29 +1,50 @@
-//! Asks the model and reads its answer.
-use crate::options::ProviderOptions;
-use crate::providers::{ModelRequest, delay_before_retry, to_enforceable_schema};
+//! Asks the model, runs the tools it calls and returns its answer.
+use crate::options::Options;
+use crate::providers::{ModelConversation, ModelReply, delay_before_retry, to_enforceable_schema};
 use crate::steps::stepped_investigation::LanguageLibrary;
-use crate::steps::{HttpReply, HttpRequest};
+use crate::steps::{HttpReply, HttpRequest, ToolCall};
+use crate::tools::run_tools;
 use serde_json::{Value, json};
 
 const SHOWN_ERROR_BODY_CHARACTERS: usize = 500;
 
-/// The model's answer, which can still break `answer_schema` when the provider can't enforce it.
+/// The model's answer after any tool calls. It can still break `answer_schema` when the provider can't enforce it.
 pub async fn ask_model(
     library: &LanguageLibrary,
-    provider: &ProviderOptions,
+    options: &Options,
     system_prompt: &str,
     user_prompt: &str,
     answer_schema: &Value,
 ) -> Result<Value, String> {
+    let provider = &options.investigation_provider;
+    let tools = &options.investigation_tools;
     let enforced_schema = to_enforceable_schema(provider, answer_schema);
     let user_prompt = match enforced_schema {
         Some(_) => user_prompt.to_owned(),
         None => format!("{user_prompt}\n\nReturn JSON matching this schema:\n{answer_schema:#}"),
     };
-    let model_request = ModelRequest::new(provider, system_prompt, user_prompt, enforced_schema);
-    let reply_body = send(library, model_request.to_http_request()?).await?;
-    let answer = model_request.read_answer(&reply_body)?;
-    Ok(write_whole_numbers_as_integers(answer))
+    let mut model_conversation =
+        ModelConversation::new(provider, system_prompt, user_prompt, tools, enforced_schema)?;
+    let mut tool_iterations = 0;
+    loop {
+        let reply_body = send(library, model_conversation.to_http_request()?).await?;
+        let tool_calls = match model_conversation.read_reply(&reply_body)? {
+            ModelReply::Answer(answer) => return Ok(write_whole_numbers_as_integers(answer)),
+            ModelReply::ToolCalls(tool_calls) => tool_calls,
+        };
+        if provider.max_tool_iterations() == Some(tool_iterations) {
+            return Err(format!(
+                "The model gave no answer within {tool_iterations} rounds of tool calls"
+            ));
+        }
+        tool_iterations += 1;
+        let tool_calls = tool_calls.into_iter().map(|call| ToolCall {
+            input: write_whole_numbers_as_integers(call.input),
+            ..call
+        });
+        let tool_replies = run_tools(library, tools, tool_calls.collect()).await?;
+        model_conversation.add_tool_replies(tool_replies);
+    }
 }
 
 async fn send(library: &LanguageLibrary, request: HttpRequest) -> Result<String, String> {

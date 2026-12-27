@@ -1,7 +1,7 @@
 //! An investigation is ordinary async code that each step suspends until the library passes the reply in.
 use crate::json_text;
 use crate::outcome::{Outcome, OutcomeSource};
-use crate::steps::{HttpReply, HttpRequest, Step};
+use crate::steps::{HttpReply, HttpRequest, Step, ToolCall, ToolReply};
 use serde::de::DeserializeOwned;
 use std::future::poll_fn;
 use std::pin::Pin;
@@ -29,6 +29,10 @@ impl LanguageLibrary {
     pub async fn wait(&self, delay: Duration) -> Result<(), String> {
         let milliseconds = delay.as_millis();
         self.ask_for(Step::Wait { milliseconds }).await
+    }
+
+    pub async fn run_tools(&self, calls: Vec<ToolCall>) -> Result<Vec<ToolReply>, String> {
+        self.ask_for(Step::RunTools { calls }).await
     }
 
     pub async fn apply_outcome(

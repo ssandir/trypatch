@@ -5,7 +5,7 @@ use std::fs::read_to_string;
 use trypatch_core::api::DecoratedFunction;
 
 /// What the core can't do yet.
-const TOPICS_NOT_BUILT_YET: [&str; 3] = ["memory", "redaction", "tools"];
+const TOPICS_NOT_BUILT_YET: [&str; 2] = ["memory", "redaction"];
 const PROVIDERS: [&str; 3] = ["claude", "openai", "openai-compatible"];
 const TOPICS: [&str; 5] = ["memory", "outcomes", "providerErrors", "redaction", "tools"];
 
@@ -38,6 +38,90 @@ fn fits(schema: &Value, value: &Value) -> bool {
     schema.is_null() || jsonschema::is_valid(schema, value)
 }
 
+/// `tool_calls` with an id each, in a provider's format.
+fn with_ids(tool_calls: &[Value], write: impl Fn(String, &Value) -> Value) -> Value {
+    let numbered = tool_calls.iter().enumerate();
+    numbered
+        .map(|(index, call)| write(format!("call_{index}"), call))
+        .collect()
+}
+
+fn claude_message(text: &Value, tool_calls: &[Value]) -> Value {
+    let (content, stop_reason) = match tool_calls {
+        [] => (json!([{ "type": "text", "text": text }]), "end_turn"),
+        _ => {
+            let content = with_ids(
+                tool_calls,
+                |id, call| json!({ "type": "tool_use", "id": id, "name": call["name"], "input": call["input"] }),
+            );
+            (content, "tool_use")
+        }
+    };
+    json!({
+        "id": "msg_1",
+        "type": "message",
+        "role": "assistant",
+        "model": "claude-sonnet-5",
+        "content": content,
+        "stop_reason": stop_reason,
+        "stop_sequence": null,
+        "usage": { "input_tokens": 1, "output_tokens": 1 },
+    })
+}
+
+fn openai_response(text: &Value, tool_calls: &[Value]) -> Value {
+    let output = match tool_calls {
+        [] => json!([{
+            "type": "message",
+            "id": "msg_1",
+            "role": "assistant",
+            "status": "completed",
+            "content": [{ "type": "output_text", "text": text, "annotations": [] }],
+        }]),
+        _ => with_ids(tool_calls, |id, call| {
+            json!({
+                "type": "function_call",
+                "id": format!("fc_{id}"),
+                "call_id": id,
+                "name": call["name"],
+                "arguments": call["input"].to_string(),
+                "status": "completed",
+            })
+        }),
+    };
+    json!({
+        "id": "resp_1",
+        "object": "response",
+        "created_at": 1,
+        "status": "completed",
+        "model": "gpt-5.5",
+        "output": output,
+        "usage": { "input_tokens": 1, "output_tokens": 1, "total_tokens": 2 },
+    })
+}
+
+fn chat_completion(text: &Value, tool_calls: &[Value]) -> Value {
+    let (message, finish_reason) = match tool_calls {
+        [] => (json!({ "role": "assistant", "content": text }), "stop"),
+        _ => {
+            let tool_calls = with_ids(tool_calls, |id, call| {
+                let input = call["input"].to_string();
+                json!({ "id": id, "type": "function", "function": { "name": call["name"], "arguments": input } })
+            });
+            let message = json!({ "role": "assistant", "content": null, "tool_calls": tool_calls });
+            (message, "tool_calls")
+        }
+    };
+    json!({
+        "id": "chatcmpl-1",
+        "object": "chat.completion",
+        "created": 1,
+        "model": "llama",
+        "choices": [{ "index": 0, "message": message, "finish_reason": finish_reason }],
+        "usage": { "prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2 },
+    })
+}
+
 struct SimulatedLibrary<'a> {
     provider: &'a str,
     decorated_function: &'a Value,
@@ -68,6 +152,7 @@ impl SimulatedLibrary<'_> {
             "investigationBehavior": behavior.unwrap_or(&json!({})),
             "resultSchema": self.decorated_function["resultSchema"],
             "customErrors": without_property(&self.decorated_function["customErrors"], "propagate"),
+            "investigationTools": without_property(&self.decorated_function["investigationTools"], "results"),
             "resultTools": without_property(&self.decorated_function["resultTools"], "results"),
         })
     }
@@ -99,6 +184,10 @@ impl SimulatedLibrary<'_> {
                     self.reply_as_provider()
                 }
                 "wait" => Value::Null,
+                "runTools" => items(&step["calls"])
+                    .iter()
+                    .map(|call| self.run_investigation_tool(call))
+                    .collect(),
                 "applyOutcome" => {
                     call_end = self.apply_outcome(&step["outcome"], &step["source"]);
                     Value::Null
@@ -129,48 +218,15 @@ impl SimulatedLibrary<'_> {
                 "body": http_error["body"],
             } });
         }
+        let tool_calls = items(&reply["toolCalls"]);
         let text = match reply.get("text") {
             Some(text) => text.clone(),
             None => json!(reply["answer"].to_string()),
         };
         let body = match self.provider {
-            "claude" => json!({
-                "id": "msg_1",
-                "type": "message",
-                "role": "assistant",
-                "model": "claude-sonnet-5",
-                "content": [{ "type": "text", "text": text }],
-                "stop_reason": "end_turn",
-                "stop_sequence": null,
-                "usage": { "input_tokens": 1, "output_tokens": 1 },
-            }),
-            "openai" => json!({
-                "id": "resp_1",
-                "object": "response",
-                "created_at": 1,
-                "status": "completed",
-                "model": "gpt-5.5",
-                "output": [{
-                    "type": "message",
-                    "id": "msg_1",
-                    "role": "assistant",
-                    "status": "completed",
-                    "content": [{ "type": "output_text", "text": text, "annotations": [] }],
-                }],
-                "usage": { "input_tokens": 1, "output_tokens": 1, "total_tokens": 2 },
-            }),
-            _ => json!({
-                "id": "chatcmpl-1",
-                "object": "chat.completion",
-                "created": 1,
-                "model": "llama",
-                "choices": [{
-                    "index": 0,
-                    "message": { "role": "assistant", "content": text },
-                    "finish_reason": "stop",
-                }],
-                "usage": { "prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2 },
-            }),
+            "claude" => claude_message(&text, tool_calls),
+            "openai" => openai_response(&text, tool_calls),
+            _ => chat_completion(&text, tool_calls),
         };
         json!({ "response": { "status": 200, "headers": [], "body": body.to_string() } })
     }
@@ -181,7 +237,7 @@ impl SimulatedLibrary<'_> {
                 let is_valid = fits(&self.decorated_function["resultSchema"], &outcome["result"]);
                 is_valid.then(|| outcome["result"].clone()).ok_or(json!({}))
             }
-            "resultTool" => self.run_result_tool(outcome),
+            "resultTool" => self.run_tool("resultTools", &outcome["toolName"], &outcome["input"]),
             "error" => {
                 let custom_errors = &self.decorated_function["customErrors"];
                 let custom_error = find_named(custom_errors, &outcome["error"]);
@@ -223,12 +279,24 @@ impl SimulatedLibrary<'_> {
         }
     }
 
-    fn run_result_tool(&mut self, outcome: &Value) -> Result<Value, Value> {
-        let (name, input) = (&outcome["toolName"], &outcome["input"]);
-        let tool = find_named(&self.decorated_function["resultTools"], name);
+    fn run_investigation_tool(&mut self, call: &Value) -> Value {
+        match self.run_tool("investigationTools", &call["name"], &call["input"]) {
+            Ok(output) => json!({ "output": output }),
+            Err(error) => {
+                let message = error["message"].as_str();
+                json!({ "error": message.unwrap_or("The input doesn't fit the schema") })
+            }
+        }
+    }
+
+    /// Fails with `{}` when the input doesn't fit the tool's parameters.
+    fn run_tool(&mut self, kind: &str, name: &Value, input: &Value) -> Result<Value, Value> {
+        let tool = find_named(&self.decorated_function[kind], name);
         if !fits(&tool["parameters"], input) {
             return Err(json!({}));
         }
+        let earlier_runs = self.tool_runs.iter().filter(|run| run["tool"] == *name);
+        let earlier_runs = earlier_runs.count();
         self.tool_runs.push(json!({ "tool": name, "input": input }));
         let case_results = &self.case["toolResults"][name.as_str().unwrap()];
         let results = if case_results.is_null() {
@@ -236,7 +304,8 @@ impl SimulatedLibrary<'_> {
         } else {
             case_results
         };
-        let result = &results[0];
+        let results = items(results);
+        let result = &results[earlier_runs.min(results.len() - 1)];
         if let Some(message) = result.get("throws") {
             return Err(json!({ "name": "ToolFailure", "message": message }));
         }

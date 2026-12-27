@@ -16,6 +16,8 @@ pub struct Options {
     #[serde(default)]
     pub custom_errors: Vec<CustomError>,
     #[serde(default)]
+    pub investigation_tools: Vec<InvestigationTool>,
+    #[serde(default)]
     pub result_tools: Vec<ResultTool>,
 }
 
@@ -29,6 +31,16 @@ pub enum ProviderOptions {
     OpenAiCompatible(OpenAiCompatibleOptions),
 }
 
+impl ProviderOptions {
+    pub fn max_tool_iterations(&self) -> Option<u32> {
+        match self {
+            Self::Claude(options) => options.max_tool_iterations,
+            Self::OpenAi(options) => options.max_tool_iterations,
+            Self::OpenAiCompatible(options) => options.max_tool_iterations,
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ClaudeOptions {
@@ -38,6 +50,7 @@ pub struct ClaudeOptions {
     pub base_url: Option<String>,
     pub api_version: Option<String>,
     pub max_tokens: Option<u64>,
+    pub max_tool_iterations: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -50,6 +63,7 @@ pub struct OpenAiOptions {
     pub organization: Option<String>,
     pub project: Option<String>,
     pub max_tokens: Option<u64>,
+    pub max_tool_iterations: Option<u32>,
 }
 
 /// For any service with an API like OpenAI's Chat Completions.
@@ -65,6 +79,7 @@ pub struct OpenAiCompatibleOptions {
     #[serde(default)]
     pub supports_structured_outputs: bool,
     pub max_tokens: Option<u64>,
+    pub max_tool_iterations: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -97,6 +112,16 @@ pub struct CustomError {
     pub error_parameter_schema: Option<Value>,
 }
 
+/// A tool the model can call before it answers.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct InvestigationTool {
+    pub name: String,
+    pub description: String,
+    pub parameters: Option<Value>,
+}
+
+/// A tool the model can pick as its answer.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ResultTool {
@@ -117,6 +142,8 @@ impl CheckedOptions {
             json_text::parse(options_json).map_err(|error| format!("Invalid options: {error}"))?;
         let custom_error_names = options.custom_errors.iter().map(|error| &error.name);
         reject_empty_or_repeated_names("custom error", custom_error_names)?;
+        let investigation_tool_names = options.investigation_tools.iter().map(|tool| &tool.name);
+        reject_empty_or_repeated_names("investigation tool", investigation_tool_names)?;
         let result_tool_names = options.result_tools.iter().map(|tool| &tool.name);
         reject_empty_or_repeated_names("result tool", result_tool_names)?;
         check_requests_can_be_written(&options.investigation_provider)?;

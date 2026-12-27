@@ -1,7 +1,7 @@
 //! What only Claude's requests need.
 use crate::options::ClaudeOptions;
 use rig_core::completion::CompletionRequest;
-use rig_core::providers::anthropic::wire::{AnthropicConfig, Messages};
+use rig_core::providers::anthropic::wire::{AnthropicConfig, Messages, ToolInputStreaming};
 use serde_json::{Value, json};
 
 const DEFAULT_CLAUDE_MODEL: &str = "claude-sonnet-5";
@@ -16,7 +16,11 @@ pub fn build_format(options: &ClaudeOptions) -> Messages {
     if let Some(api_version) = &options.api_version {
         config = config.with_version(api_version);
     }
-    config.completion(options.model.as_deref().unwrap_or(DEFAULT_CLAUDE_MODEL))
+    let model = options.model.as_deref().unwrap_or(DEFAULT_CLAUDE_MODEL);
+    // Replies are never streamed, and a proxy might not know the field rig adds for it.
+    config
+        .completion(model)
+        .with_tool_input_streaming(ToolInputStreaming::Off)
 }
 
 pub fn set_max_tokens_and_schema(

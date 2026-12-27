@@ -41,12 +41,16 @@ fn step_after(reply: Value) -> Value {
 }
 
 fn claude_reply(text: &str, stop_reason: &str) -> Value {
+    reply_with(json!([{ "type": "text", "text": text }]), stop_reason)
+}
+
+fn reply_with(content: Value, stop_reason: &str) -> Value {
     let body = json!({
         "id": "msg_1",
         "type": "message",
         "role": "assistant",
         "model": "claude-sonnet-5",
-        "content": [{ "type": "text", "text": text }],
+        "content": content,
         "stop_reason": stop_reason,
         "stop_sequence": null,
         "usage": { "input_tokens": 1, "output_tokens": 1 },
@@ -191,4 +195,59 @@ fn sends_the_same_request_twice_more_when_there_is_no_response() {
         next_step(&mut investigation, Some(no_response)),
         json!({ "type": "failed", "message": "The provider didn't answer: connection refused" })
     );
+}
+
+#[test]
+fn answers_every_tool_call_in_order() {
+    let mut investigation = start_investigation(json!({
+        "investigationTools": [{ "name": "look_up", "description": "Looks up a product." }],
+    }));
+    let request = next_step(&mut investigation, None);
+    let tool = &sent_body(&request)["tools"][0];
+    assert_eq!(tool["name"], "look_up");
+    assert_eq!(
+        tool["input_schema"],
+        json!({ "type": "object", "properties": {} })
+    );
+
+    let calls_tools = json!([
+        { "type": "tool_use", "id": "a", "name": "look_up", "input": { "qty": 1 } },
+        { "type": "tool_use", "id": "b", "name": "unknown_tool", "input": {} },
+        { "type": "tool_use", "id": "c", "name": "look_up", "input": { "qty": 2 } },
+    ]);
+    let calls_tools = reply_with(calls_tools, "tool_use");
+    let step = next_step(&mut investigation, Some(calls_tools));
+    let possible_calls = json!([
+        { "name": "look_up", "input": { "qty": 1 } },
+        { "name": "look_up", "input": { "qty": 2 } },
+    ]);
+    assert_eq!(step, json!({ "type": "runTools", "calls": possible_calls }));
+
+    let replies = json!([{ "output": { "stock": 4 } }, { "error": "catalog down" }]);
+    let next_request = next_step(&mut investigation, Some(replies));
+    let text = |text: &str| json!([{ "type": "text", "text": text }]);
+    assert_eq!(
+        sent_body(&next_request)["messages"][2]["content"],
+        json!([
+            { "type": "tool_result", "tool_use_id": "a", "content": text("{\"stock\":4}") },
+            { "type": "tool_result", "tool_use_id": "b", "content": text("There is no tool named unknown_tool"), "is_error": true },
+            { "type": "tool_result", "tool_use_id": "c", "content": text("catalog down"), "is_error": true },
+        ])
+    );
+}
+
+#[test]
+fn runs_a_tool_with_an_input_that_has_half_an_emoji() {
+    let mut investigation = start_investigation(json!({
+        "investigationTools": [{ "name": "look_up", "description": "Looks up a product." }],
+    }));
+    next_step(&mut investigation, None);
+    let calls_tool = json!([
+        { "type": "tool_use", "id": "a", "name": "look_up", "input": { "product": "HALF" } },
+    ]);
+    let mut reply = reply_with(calls_tool, "tool_use");
+    let body = reply["response"]["body"].as_str().unwrap();
+    reply["response"]["body"] = json!(body.replace("HALF", "\\ud83d"));
+    let step = next_step(&mut investigation, Some(reply));
+    assert_eq!(step["calls"][0]["input"]["product"], "\u{fffd}", "{step}");
 }

@@ -6,6 +6,7 @@ fn start_investigation(provider: Value) -> Investigation {
     let options = json!({
         "investigationProvider": provider,
         "resultSchema": prices_by_product(),
+        "investigationTools": [{ "name": "look_up", "description": "Looks up a product." }],
         "investigationBehavior": { "systemPrompt": "You are careful." },
     });
     let failed_call = json!({
@@ -47,6 +48,17 @@ fn sent_headers<'a>(request_step: &'a Value, name: &str) -> Vec<&'a Value> {
         .filter(|header| header[0] == name)
         .map(|header| &header[1])
         .collect()
+}
+
+fn chat_reply(message: Value, finish_reason: &str) -> Value {
+    let body = json!({
+        "id": "chatcmpl-1",
+        "object": "chat.completion",
+        "created": 1,
+        "model": "llama",
+        "choices": [{ "index": 0, "message": message, "finish_reason": finish_reason }],
+    });
+    json!({ "response": { "status": 200, "headers": [], "body": body.to_string() } })
 }
 
 #[test]
@@ -129,18 +141,26 @@ fn reads_only_the_answer_when_the_reply_also_has_thinking() {
         { "type": "thinking", "thinking": [{ "type": "text", "text": "{ \"pen\": 3 }" }] },
         { "type": "text", "text": json!({ "outcome": outcome }).to_string() },
     ]);
-    let body = json!({
-        "id": "chatcmpl-1",
-        "object": "chat.completion",
-        "created": 1,
-        "model": "magistral",
-        "choices": [{
-            "index": 0,
-            "message": { "role": "assistant", "content": content },
-            "finish_reason": "stop",
-        }],
-    });
-    let reply = json!({ "response": { "status": 200, "headers": [], "body": body.to_string() } });
+    let message = json!({ "role": "assistant", "content": content });
+    let reply = chat_reply(message, "stop");
     let step = next_step(&mut investigation, Some(reply));
     assert_eq!(step["outcome"], outcome, "{step}");
+}
+
+#[test]
+fn asks_again_instead_of_running_a_tool_with_a_half_written_input() {
+    let mut investigation = start_investigation(json!({
+        "provider": "openai-compatible",
+        "baseURL": "http://localhost:11434/v1",
+        "model": "llama",
+    }));
+    next_step(&mut investigation, None);
+    let half_written_input = "{ \"product\": \"pe";
+    let call = json!({ "id": "a", "type": "function", "function": { "name": "look_up", "arguments": half_written_input } });
+    let message = json!({ "role": "assistant", "content": null, "tool_calls": [call] });
+    let next_request = next_step(&mut investigation, Some(chat_reply(message, "tool_calls")));
+    assert_eq!(
+        sent_body(&next_request)["messages"][3],
+        json!({ "role": "tool", "tool_call_id": "a", "content": "The input for look_up isn't a JSON object" })
+    );
 }
