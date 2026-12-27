@@ -13,7 +13,9 @@ cargo fmt
 
 - `api` is the only public module. Everything crosses it as JSON text, so a language needs only a thin binding.
 - `steps` is the only way out: a new kind of work for the language libraries is a new `Step`. Nothing else may do I/O, read the clock or start threads, because the core also runs as WebAssembly.
+- The WebAssembly binding has to enable the `js` feature of `getrandom` 0.2, which flare-redact uses for its placeholders.
 - `providers` is the only module that knows a provider's format. rig writes and reads it, since formats written by hand missed many provider quirks. Nothing outside `providers` uses rig.
+- `conversation::redaction` replaces what flare-redact finds in the prompts and in tool replies. Tool definitions and schemas are sent as they are, because the model has to use their exact names.
 - Consumers' schemas are only shown to the model. Checking a value with them, running tools and creating errors is the language library's work.
 - Options have the names of the JavaScript library's. Error messages don't name options, because each language spells them its own way.
 

@@ -1,11 +1,12 @@
 //! Runs the cases in `../spec` with a simulated language library that also plays the provider.
 #![allow(clippy::unwrap_used)]
+use regex::Regex;
 use serde_json::{Value, json};
 use std::fs::read_to_string;
 use trypatch_core::api::DecoratedFunction;
 
 /// What the core can't do yet.
-const TOPICS_NOT_BUILT_YET: [&str; 2] = ["memory", "redaction"];
+const TOPICS_NOT_BUILT_YET: [&str; 1] = ["memory"];
 const PROVIDERS: [&str; 3] = ["claude", "openai", "openai-compatible"];
 const TOPICS: [&str; 5] = ["memory", "outcomes", "providerErrors", "redaction", "tools"];
 
@@ -44,6 +45,17 @@ fn with_ids(tool_calls: &[Value], write: impl Fn(String, &Value) -> Value) -> Va
     numbered
         .map(|(index, call)| write(format!("call_{index}"), call))
         .collect()
+}
+
+/// The reply with the placeholder the request showed, since a model can't know another one.
+fn with_email_placeholder(reply: &Value, sent_body: &str) -> Value {
+    let placeholder = Regex::new(r"\[FR_EMAIL_[0-9a-f]+\]").unwrap();
+    let placeholder = placeholder.find(sent_body);
+    let placeholder = placeholder.map_or("no email placeholder in the request", |found| {
+        found.as_str()
+    });
+    let reply = reply.to_string().replace("$EMAIL_PLACEHOLDER", placeholder);
+    serde_json::from_str(&reply).unwrap()
 }
 
 fn claude_message(text: &Value, tool_calls: &[Value]) -> Value {
@@ -126,7 +138,7 @@ struct SimulatedLibrary<'a> {
     provider: &'a str,
     decorated_function: &'a Value,
     case: &'a Value,
-    provider_requests: usize,
+    sent_bodies: Vec<String>,
     tool_runs: Vec<Value>,
     sent_schema: Value,
 }
@@ -147,9 +159,11 @@ impl SimulatedLibrary<'_> {
             provider_options.extend(changed.clone());
         }
         let behavior = self.case["options"].get("investigationBehavior");
+        let redact_config = self.case["options"].get("redactConfig");
         json!({
             "investigationProvider": provider_options,
             "investigationBehavior": behavior.unwrap_or(&json!({})),
+            "redactConfig": redact_config.unwrap_or(&json!({})),
             "resultSchema": self.decorated_function["resultSchema"],
             "customErrors": without_property(&self.decorated_function["customErrors"], "propagate"),
             "investigationTools": without_property(&self.decorated_function["investigationTools"], "results"),
@@ -179,6 +193,7 @@ impl SimulatedLibrary<'_> {
             let reply = match step["type"].as_str().unwrap() {
                 "sendHttpRequest" => {
                     let body = step["body"].as_str().unwrap();
+                    self.sent_bodies.push(body.to_owned());
                     let body: Value = serde_json::from_str(body).unwrap();
                     self.sent_schema = self.find_schema(&body).clone();
                     self.reply_as_provider()
@@ -207,9 +222,9 @@ impl SimulatedLibrary<'_> {
         }
     }
 
-    fn reply_as_provider(&mut self) -> Value {
-        let reply = &self.case["providerReplies"][self.provider_requests];
-        self.provider_requests += 1;
+    fn reply_as_provider(&self) -> Value {
+        let reply = &self.case["providerReplies"][self.sent_bodies.len() - 1];
+        let reply = with_email_placeholder(reply, self.sent_bodies.last().unwrap());
         if let Some(http_error) = reply.get("httpError") {
             let headers = http_error["headers"].as_object().unwrap().iter();
             return json!({ "response": {
@@ -338,7 +353,7 @@ fn run(provider: &str, decorated_function: &Value, case: &Value) -> Value {
         provider,
         decorated_function,
         case,
-        provider_requests: 0,
+        sent_bodies: Vec::new(),
         tool_runs: Vec::new(),
         sent_schema: Value::Null,
     };
@@ -354,9 +369,15 @@ fn run(provider: &str, decorated_function: &Value, case: &Value) -> Value {
         }
         call_ends.push(call_end);
     }
+    let was_sent = |text: &&Value| {
+        let text = text.as_str().unwrap();
+        library.sent_bodies.iter().any(|body| body.contains(text))
+    };
+    let never_sent = items(&case["expected"]["neverSentToProvider"]).iter();
     json!({
         "callEnds": call_ends,
-        "providerRequests": library.provider_requests,
+        "providerRequests": library.sent_bodies.len(),
+        "sentAlthoughForbidden": never_sent.filter(was_sent).collect::<Vec<_>>(),
         "toolRuns": library.tool_runs,
     })
 }
@@ -375,6 +396,7 @@ fn behaves_as_the_shared_cases_describe() {
             let expected = json!({
                 "callEnds": calls.map(|call| &call["expected"]).collect::<Vec<_>>(),
                 "providerRequests": case["expected"]["providerRequests"],
+                "sentAlthoughForbidden": [],
                 "toolRuns": case["expected"]["toolRuns"],
             });
             for provider in PROVIDERS {

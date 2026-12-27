@@ -5,6 +5,8 @@ edition = "2024"
 publish = false
 
 [dependencies]
+# Pinned exactly because a new version can change what counts as a secret.
+flare-redact = "=1.18.0"
 http = "1.6.0"
 regex = "1.13.2"
 # Pinned exactly because its minor versions change the API.

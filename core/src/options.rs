@@ -1,8 +1,10 @@
 //! A decorated function's options, named as in the JavaScript library.
+use crate::conversation::redaction::check_redact_options;
 use crate::json_text;
 use crate::outcome::answer_schema::build_answer_schema;
 use crate::providers::check_requests_can_be_written;
-use serde::Deserialize;
+use serde::de::Error;
+use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
@@ -12,6 +14,12 @@ pub struct Options {
     pub investigation_provider: ProviderOptions,
     #[serde(default)]
     pub investigation_behavior: InvestigationBehavior,
+    /// `None` when the consumer turned redaction off with `false`.
+    #[serde(
+        default = "redact_with_defaults",
+        deserialize_with = "read_false_or_redact_options"
+    )]
+    pub redact_config: Option<RedactOptions>,
     pub result_schema: Option<Value>,
     #[serde(default)]
     pub custom_errors: Vec<CustomError>,
@@ -104,6 +112,45 @@ impl Default for InvestigationBehavior {
     }
 }
 
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct RedactOptions {
+    /// Ids or tags of bundled detectors, to use instead of the default ones.
+    pub only: Vec<String>,
+    pub enable: Vec<String>,
+    pub disable: Vec<String>,
+    /// Values that are never redacted.
+    pub allow: Vec<String>,
+    /// Words that are always redacted.
+    pub terms: Vec<String>,
+    pub terms_case_sensitive: bool,
+    pub patterns: Vec<RedactPattern>,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RedactPattern {
+    /// Shown to the model in the placeholder, such as `[FR_ORDER_ID_…]` for `order_id`.
+    pub id: String,
+    pub pattern: String,
+}
+
+fn redact_with_defaults() -> Option<RedactOptions> {
+    Some(RedactOptions::default())
+}
+
+fn read_false_or_redact_options<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<RedactOptions>, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    if value == false {
+        return Ok(None);
+    }
+    serde_json::from_value(value)
+        .map(Some)
+        .map_err(D::Error::custom)
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CustomError {
@@ -146,6 +193,11 @@ impl CheckedOptions {
         reject_empty_or_repeated_names("investigation tool", investigation_tool_names)?;
         let result_tool_names = options.result_tools.iter().map(|tool| &tool.name);
         reject_empty_or_repeated_names("result tool", result_tool_names)?;
+        if let Some(redact_options) = &options.redact_config {
+            let pattern_ids = redact_options.patterns.iter().map(|pattern| &pattern.id);
+            reject_empty_or_repeated_names("redaction pattern", pattern_ids)?;
+            check_redact_options(redact_options)?;
+        }
         check_requests_can_be_written(&options.investigation_provider)?;
         Ok(Self {
             answer_schema: build_answer_schema(&options)?,
@@ -189,6 +241,16 @@ mod tests {
     }
 
     #[test]
+    fn redacts_unless_turned_off() {
+        for (redact_config, is_on) in [("{}", true), (r#"{ "redactConfig": false }"#, false)] {
+            let mut options: Value = serde_json::from_str(redact_config).unwrap();
+            options["investigationProvider"] = json!({ "provider": "claude", "apiKey": "key" });
+            let checked_options = CheckedOptions::parse(&options.to_string()).ok().unwrap();
+            assert_eq!(checked_options.options.redact_config.is_some(), is_on);
+        }
+    }
+
+    #[test]
     fn rejects_options_no_investigation_could_work_with() {
         let no_outcome = json!({ "investigationBehavior": {
             "allowDirectResultCreation": false,
@@ -211,6 +273,18 @@ mod tests {
             (
                 json!({ "resultTools": [tool, tool] }),
                 "More than one result tool is named list_price",
+            ),
+            (
+                json!({ "redactConfig": { "disable": ["emial"] } }),
+                "There is no redaction detector or tag named emial",
+            ),
+            (
+                json!({ "redactConfig": { "patterns": [{ "id": "email", "pattern": "@" }] } }),
+                "A redaction pattern can't be named email, like a bundled detector or tag",
+            ),
+            (
+                json!({ "redactConfig": { "patterns": [{ "id": "order_id", "pattern": "[" }] } }),
+                "Invalid redaction pattern: flare-redact: detector \"order_id\": unterminated character class",
             ),
             (
                 json!({ "resultSchema": { "type": "array", "items": { "$ref": "#" } } }),

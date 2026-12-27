@@ -1,10 +1,14 @@
 //! Asks the model, runs the tools it calls and returns its answer.
+pub mod redaction;
+mod tools;
+
 use crate::options::Options;
 use crate::providers::{ModelConversation, ModelReply, delay_before_retry, to_enforceable_schema};
 use crate::steps::stepped_investigation::LanguageLibrary;
 use crate::steps::{HttpReply, HttpRequest, ToolCall};
-use crate::tools::run_tools;
+use redaction::ConversationRedactor;
 use serde_json::{Value, json};
+use tools::run_tools;
 
 const SHOWN_ERROR_BODY_CHARACTERS: usize = 500;
 
@@ -19,17 +23,28 @@ pub async fn ask_model(
     let provider = &options.investigation_provider;
     let tools = &options.investigation_tools;
     let enforced_schema = to_enforceable_schema(provider, answer_schema);
+    let mut redactor = ConversationRedactor::new(options.redact_config.as_ref())?;
+    let system_prompt = redactor.redact_text(system_prompt)?;
+    let user_prompt = redactor.redact_text(user_prompt)?;
     let user_prompt = match enforced_schema {
-        Some(_) => user_prompt.to_owned(),
+        Some(_) => user_prompt,
         None => format!("{user_prompt}\n\nReturn JSON matching this schema:\n{answer_schema:#}"),
     };
-    let mut model_conversation =
-        ModelConversation::new(provider, system_prompt, user_prompt, tools, enforced_schema)?;
+    let mut model_conversation = ModelConversation::new(
+        provider,
+        &system_prompt,
+        user_prompt,
+        tools,
+        enforced_schema,
+    )?;
     let mut tool_iterations = 0;
     loop {
         let reply_body = send(library, model_conversation.to_http_request()?).await?;
         let tool_calls = match model_conversation.read_reply(&reply_body)? {
-            ModelReply::Answer(answer) => return Ok(write_whole_numbers_as_integers(answer)),
+            ModelReply::Answer(answer) => {
+                let answer = redactor.restore_value(answer)?;
+                return Ok(write_whole_numbers_as_integers(answer));
+            }
             ModelReply::ToolCalls(tool_calls) => tool_calls,
         };
         if provider.max_tool_iterations() == Some(tool_iterations) {
@@ -38,12 +53,17 @@ pub async fn ask_model(
             ));
         }
         tool_iterations += 1;
-        let tool_calls = tool_calls.into_iter().map(|call| ToolCall {
-            input: write_whole_numbers_as_integers(call.input),
-            ..call
+        let tool_calls = tool_calls.into_iter().map(|call| {
+            let input = redactor.restore_value(call.input)?;
+            Ok(ToolCall {
+                input: write_whole_numbers_as_integers(input),
+                ..call
+            })
         });
-        let tool_replies = run_tools(library, tools, tool_calls.collect()).await?;
-        model_conversation.add_tool_replies(tool_replies);
+        let tool_calls = tool_calls.collect::<Result<_, String>>()?;
+        let tool_replies = run_tools(library, tools, tool_calls).await?.into_iter();
+        let redacted_replies = tool_replies.map(|reply| redactor.redact_tool_reply(reply));
+        model_conversation.add_tool_replies(redacted_replies.collect::<Result<_, _>>()?);
     }
 }
 
