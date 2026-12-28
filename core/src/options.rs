@@ -1,4 +1,5 @@
 //! A decorated function's options, named as in the JavaScript library.
+use crate::conversation::built_in_tools::BUILT_IN_TOOL_PREFIX;
 use crate::conversation::redaction::check_redact_options;
 use crate::json_text;
 use crate::outcome::answer_schema::build_answer_schema;
@@ -99,6 +100,7 @@ pub struct InvestigationBehavior {
     pub allow_cannot_determine: bool,
     pub allow_uncertain_result: bool,
     pub allow_no_applicable_outcome: bool,
+    pub allow_safe_toolbox: bool,
     pub system_prompt: Option<String>,
 }
 
@@ -109,6 +111,7 @@ impl Default for InvestigationBehavior {
             allow_cannot_determine: true,
             allow_uncertain_result: true,
             allow_no_applicable_outcome: true,
+            allow_safe_toolbox: true,
             system_prompt: None,
         }
     }
@@ -202,6 +205,7 @@ impl CheckedOptions {
         reject_empty_or_repeated_names("custom error", custom_error_names)?;
         let investigation_tool_names = options.investigation_tools.iter().map(|tool| &tool.name);
         reject_empty_or_repeated_names("investigation tool", investigation_tool_names)?;
+        reject_built_in_tool_names(&options.investigation_tools)?;
         let mcp_server_names = options.mcp_servers.iter().map(|server| &server.name);
         reject_empty_or_repeated_names("MCP server", mcp_server_names)?;
         reject_unusable_mcp_server_names(&options.mcp_servers)?;
@@ -232,6 +236,17 @@ fn reject_empty_or_repeated_names<'a>(
         }
         if !seen.insert(name) {
             return Err(format!("More than one {kind} is named {name}"));
+        }
+    }
+    Ok(())
+}
+
+fn reject_built_in_tool_names(tools: &[InvestigationTool]) -> Result<(), String> {
+    for InvestigationTool { name, .. } in tools {
+        if name.starts_with(BUILT_IN_TOOL_PREFIX) {
+            return Err(format!(
+                "The investigation tool name {name} can't start with {BUILT_IN_TOOL_PREFIX}"
+            ));
         }
     }
     Ok(())
@@ -299,6 +314,10 @@ mod tests {
             (
                 json!({ "resultTools": [tool, tool] }),
                 "More than one result tool is named list_price",
+            ),
+            (
+                json!({ "investigationTools": [{ "name": "trypatch_builtin_wait", "description": "Waits." }] }),
+                "The investigation tool name trypatch_builtin_wait can't start with trypatch_builtin_",
             ),
             (
                 json!({ "mcpServers": [{ "name": "my db" }] }),

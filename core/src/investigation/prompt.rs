@@ -1,3 +1,4 @@
+use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
 use serde::Deserialize;
 
 pub const DEFAULT_SYSTEM_PROMPT: &str = "\
@@ -18,7 +19,7 @@ pub struct FailedCall {
     /// Such as `TypeScript method` or `Python async function`.
     function_kind: String,
     function_name: String,
-    started_at: String,
+    started_at: DateTime<Utc>,
     duration_ms: f64,
     repository: Option<String>,
     deployed_commit: Option<String>,
@@ -29,6 +30,12 @@ pub struct FailedCall {
 }
 
 impl FailedCall {
+    pub fn failed_at(&self) -> DateTime<Utc> {
+        let duration = TimeDelta::try_milliseconds(self.duration_ms as i64);
+        let failed_at = duration.and_then(|duration| self.started_at.checked_add_signed(duration));
+        failed_at.unwrap_or(self.started_at)
+    }
+
     pub fn into_user_prompt(self) -> String {
         match self.user_prompt {
             Some(user_prompt) => user_prompt,
@@ -42,7 +49,8 @@ impl FailedCall {
             format!("{}: {name}", self.function_kind),
             format!(
                 "Call started at {} and failed after {} ms",
-                self.started_at, self.duration_ms
+                self.started_at.to_rfc3339_opts(SecondsFormat::Millis, true),
+                self.duration_ms
             ),
         ];
         if let Some(repository) = &self.repository {

@@ -17,6 +17,7 @@ pub async fn investigate(
         options,
         answer_schema,
     } = checked_options.as_ref();
+    let call_failed_at = failed_call.failed_at();
     let system_prompt = options.investigation_behavior.system_prompt.as_deref();
     let answer = ask_model(
         &library,
@@ -24,6 +25,7 @@ pub async fn investigate(
         system_prompt.unwrap_or(DEFAULT_SYSTEM_PROMPT),
         &failed_call.into_user_prompt(),
         answer_schema,
+        call_failed_at,
     )
     .await?;
     let outcome = parse_offered_outcome(answer, options)?;

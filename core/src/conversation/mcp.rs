@@ -1,5 +1,5 @@
 //! Offers the tools of the consumer's MCP servers to the model.
-use super::tools::OfferedTool;
+use super::tools::{OfferedTool, ToolRunner};
 use crate::options::{InvestigationTool, McpServer};
 use crate::providers::{LONGEST_TOOL_NAME, is_allowed_in_tool_name};
 use crate::steps::McpTool;
@@ -50,7 +50,9 @@ fn offer_mcp_tool(server: &McpServer, tool: McpTool) -> Result<OfferedTool, Stri
             description: tool.description.unwrap_or_default(),
             parameters: Some(tool.input_schema),
         },
-        mcp_server: Some(server.name.clone()),
-        name_in_library: tool.name,
+        runner: ToolRunner::Library {
+            mcp_server: Some(server.name.clone()),
+            name: tool.name,
+        },
     })
 }

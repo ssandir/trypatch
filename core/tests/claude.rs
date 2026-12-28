@@ -201,6 +201,7 @@ fn sends_the_same_request_twice_more_when_there_is_no_response() {
 fn answers_every_tool_call_in_order() {
     let mut investigation = start_investigation(json!({
         "investigationTools": [{ "name": "look_up", "description": "Looks up a product." }],
+        "investigationBehavior": { "allowSafeToolbox": false },
     }));
     let request = next_step(&mut investigation, None);
     let tool = &sent_body(&request)["tools"][0];
@@ -263,6 +264,7 @@ fn mcp_tools(tool_names: &[&str]) -> Value {
 fn offers_the_allowed_tools_of_connected_mcp_servers_and_runs_them() {
     let mut investigation = start_investigation(json!({
         "investigationTools": [{ "name": "query", "description": "Queries." }],
+        "investigationBehavior": { "allowSafeToolbox": false },
         "mcpServers": [
             { "name": "orders", "allowedTools": ["query"] },
             { "name": "logs" },
@@ -334,4 +336,94 @@ fn fails_when_the_model_couldnt_call_an_mcp_tool_by_its_name() {
         let step = next_step(&mut investigation, Some(tools_by_server));
         assert_eq!(step, json!({ "type": "failed", "message": expected }));
     }
+}
+
+#[test]
+fn runs_the_built_in_tools() {
+    let mut investigation = start_investigation(json!({}));
+    let request = next_step(&mut investigation, None);
+    let body = sent_body(&request);
+    let tools = body["tools"].as_array().unwrap().iter();
+    let tool_names: Vec<_> = tools.map(|tool| &tool["name"]).collect();
+    assert_eq!(
+        json!(tool_names),
+        json!([
+            "trypatch_builtin_wait",
+            "trypatch_builtin_read_call_context",
+            "trypatch_builtin_decode",
+            "trypatch_builtin_encode",
+        ])
+    );
+
+    let calls_tools = json!([
+        { "type": "tool_use", "id": "a", "name": "trypatch_builtin_read_call_context", "input": { "root": "args", "path": [0] } },
+        { "type": "tool_use", "id": "b", "name": "trypatch_builtin_wait", "input": { "durationMs": 1500 } },
+        { "type": "tool_use", "id": "c", "name": "trypatch_builtin_wait", "input": { "durationMs": 600001 } },
+        { "type": "tool_use", "id": "d", "name": "trypatch_builtin_decode", "input": { "encoding": "hex", "value": "6869" } },
+        { "type": "tool_use", "id": "e", "name": "trypatch_builtin_encode", "input": { "encoding": "rot13", "value": "hi" } },
+    ]);
+    let calls_tools = reply_with(calls_tools, "tool_use");
+    let step = next_step(&mut investigation, Some(calls_tools));
+    assert_eq!(step, json!({ "type": "wait", "milliseconds": 1500 }));
+    let step = next_step(&mut investigation, Some(Value::Null));
+    assert_eq!(
+        step,
+        json!({ "type": "runTools", "calls": [
+            { "name": "trypatch_builtin_read_call_context", "input": { "root": "args", "path": [0] } },
+        ] })
+    );
+
+    let request = next_step(&mut investigation, Some(json!([{ "output": "3" }])));
+    let results = &sent_body(&request)["messages"][2]["content"];
+    let results = results.as_array().unwrap().iter();
+    let texts: Vec<_> = results
+        .map(|result| &result["content"][0]["text"])
+        .collect();
+    assert_eq!(
+        json!(texts),
+        json!([
+            "3",
+            "Waited 1500 ms",
+            "The longest possible wait is 600000 ms",
+            "hi",
+            "Invalid input: unknown variant `rot13`, expected one of `base64`, `base64url`, `hex`, `jwt`",
+        ])
+    );
+}
+
+#[test]
+fn hides_encoded_text_from_the_model_only_when_it_has_a_redacted_value() {
+    let mut investigation = start_investigation(json!({
+        "investigationTools": [{ "name": "look_up", "description": "Looks up a customer." }],
+        "redactConfig": { "terms": ["price"] },
+    }));
+    let request = next_step(&mut investigation, None);
+    let prompt = &sent_body(&request)["messages"][0]["content"][0]["text"];
+    let prompt = prompt.as_str().unwrap();
+    let placeholder = prompt
+        .trim_start_matches("What's the ")
+        .trim_end_matches('?');
+
+    let encodes = json!([
+        { "type": "tool_use", "id": "a", "name": "trypatch_builtin_encode", "input": { "encoding": "base64", "value": "hello" } },
+        { "type": "tool_use", "id": "b", "name": "trypatch_builtin_encode", "input": { "encoding": "base64", "value": format!("user:{placeholder}") } },
+    ]);
+    let request = next_step(&mut investigation, Some(reply_with(encodes, "tool_use")));
+    let body = sent_body(&request);
+    let result = |index: usize| &body["messages"][2]["content"][index]["content"][0]["text"];
+    assert_eq!(result(0), "aGVsbG8=");
+    let encoded_placeholder = result(1).as_str().unwrap();
+    assert!(
+        encoded_placeholder.starts_with("[FR_"),
+        "{encoded_placeholder}"
+    );
+
+    let looks_up = json!([
+        { "type": "tool_use", "id": "c", "name": "look_up", "input": { "authorization": format!("Basic {encoded_placeholder}") } },
+    ]);
+    let step = next_step(&mut investigation, Some(reply_with(looks_up, "tool_use")));
+    assert_eq!(
+        step["calls"][0]["input"]["authorization"],
+        "Basic dXNlcjpwcmljZQ=="
+    );
 }

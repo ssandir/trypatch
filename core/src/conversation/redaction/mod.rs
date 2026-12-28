@@ -7,7 +7,7 @@ use crate::options::RedactOptions;
 use crate::steps::ToolReply;
 use detectors::get_or_compile_detectors;
 use flare_redact::{Error, Options, Term, Vault};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// Uses the same placeholder for the same value throughout one conversation.
 pub struct ConversationRedactor {
@@ -51,6 +51,27 @@ impl ConversationRedactor {
         Ok(Value::String(redacted_text))
     }
 
+    /// `encoded_text`, or a placeholder for it when `text` has a redacted value in it. Once a value is encoded,
+    /// redaction doesn't find it anymore.
+    pub fn redact_encoded_text(
+        &mut self,
+        text: &str,
+        encoded_text: String,
+    ) -> Result<Value, String> {
+        let Some(vault) = &mut self.vault else {
+            return Ok(json!(encoded_text));
+        };
+        let mut redacted_values = vault.entries().into_iter().map(|(_, value)| value);
+        if !redacted_values.any(|value| !value.is_empty() && text.contains(&value)) {
+            return Ok(json!(encoded_text));
+        }
+        // flare-redact replaces any text that has this name.
+        let mut redacted = vault
+            .redact(&json!({ "secret": encoded_text }))
+            .map_err(describe_error)?;
+        Ok(redacted["secret"].take())
+    }
+
     /// `restore` leaves placeholders in property names, and `restore_str` alone would break JSON inside a string.
     pub fn restore_value(&self, value: Value) -> Result<Value, String> {
         let Some(vault) = &self.vault else {
@@ -85,7 +106,6 @@ fn create_vault(options: &RedactOptions) -> Result<Vault, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     fn redactor(options: Value) -> ConversationRedactor {
         let options: RedactOptions = serde_json::from_value(options).unwrap();

@@ -1,4 +1,5 @@
 //! Asks the model, runs the tools it calls and returns its answer.
+pub mod built_in_tools;
 mod mcp;
 pub mod redaction;
 mod tools;
@@ -9,6 +10,7 @@ use crate::providers::{
 };
 use crate::steps::stepped_investigation::LanguageLibrary;
 use crate::steps::{HttpReply, HttpRequest};
+use chrono::{DateTime, Utc};
 use redaction::ConversationRedactor;
 use serde_json::{Value, json};
 use tools::{offer_tools, run_tools};
@@ -22,6 +24,7 @@ pub async fn ask_model(
     system_prompt: &str,
     user_prompt: &str,
     answer_schema: &Value,
+    call_failed_at: DateTime<Utc>,
 ) -> Result<Value, String> {
     let provider = &options.investigation_provider;
     let enforced_schema = to_enforceable_schema(provider, answer_schema);
@@ -64,9 +67,15 @@ pub async fn ask_model(
             })
         });
         let tool_calls = tool_calls.collect::<Result<_, String>>()?;
-        let tool_replies = run_tools(library, &offered_tools, tool_calls)
-            .await?
-            .into_iter();
+        let tool_replies = run_tools(
+            library,
+            &offered_tools,
+            tool_calls,
+            call_failed_at,
+            &mut redactor,
+        )
+        .await?
+        .into_iter();
         let redacted_replies = tool_replies.map(|reply| redactor.redact_tool_reply(reply));
         model_conversation.add_tool_replies(redacted_replies.collect::<Result<_, _>>()?);
     }
