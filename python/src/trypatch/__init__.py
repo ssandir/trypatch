@@ -4,21 +4,39 @@ from .decorator import trypatch
 from .errors import (
     TrypatchCannotDetermineError,
     TrypatchConfigError,
+    TrypatchFatalError,
     TrypatchNoApplicableOutcomeError,
     TrypatchUncertainResultError,
 )
-from .options import AiInvestigation, Claude, InvestigationBehavior, InvestigationProvider, OpenAi, OpenAiCompatible
+from .options.ai_investigation import (
+    AiInvestigation,
+    Claude,
+    InvestigationBehavior,
+    InvestigationProvider,
+    OpenAi,
+    OpenAiCompatible,
+    RedactConfig,
+    RedactPattern,
+)
+from .options.custom_errors import CustomError
+from .options.tools import Tool, tool
 
 __all__ = [
     "AiInvestigation",
     "Claude",
+    "CustomError",
     "InvestigationBehavior",
     "InvestigationProvider",
     "OpenAi",
     "OpenAiCompatible",
+    "RedactConfig",
+    "RedactPattern",
+    "Tool",
     "TrypatchCannotDetermineError",
     "TrypatchConfigError",
+    "TrypatchFatalError",
     "TrypatchNoApplicableOutcomeError",
     "TrypatchUncertainResultError",
+    "tool",
     "trypatch",
 ]

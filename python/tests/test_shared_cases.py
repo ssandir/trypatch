@@ -12,29 +12,28 @@ import httpx2
 import pydantic
 import pytest
 from pydantic.alias_generators import to_snake
-from scripted_provider import SERVICE_NAMES, ScriptedProvider, ServiceName
+from scripted_provider import SERVICE_NAMES, ScriptedProvider, ServiceName, ToolCalls
 
-from trypatch import AiInvestigation, InvestigationBehavior, trypatch
+from trypatch import (
+    AiInvestigation,
+    CustomError,
+    InvestigationBehavior,
+    RedactConfig,
+    TrypatchFatalError,
+    tool,
+    trypatch,
+)
 
-CASES_FOLDER = Path(__file__).parents[2] / "spec" / "cases"
+SPEC_FOLDER = Path(__file__).parents[2] / "spec"
+DECORATED_FUNCTION = json.loads((SPEC_FOLDER / "decoratedFunction.json").read_text())
 
-# These need tools, custom errors, redaction options or memory, which this library doesn't have yet.
-UNSUPPORTED_FILES = ["memory.json", "redaction.json", "tools.json"]
-UNSUPPORTED_CASES = [
-    "returns the value of the result tool the model picks",
-    "rethrows the original error when the result tool fails",
-    "doesn't run a result tool with input that doesn't fit",
-    "propagates a fatal error from a result tool",
-    "throws a custom error that propagates",
-    "only reports a custom error that doesn't propagate",
-    "rethrows the original error when a custom error's parameter doesn't fit",
-]
+# These need memory, which this library doesn't have yet.
+UNSUPPORTED_FILES = ["memory.json"]
 
 
 def read_cases() -> list[dict[str, Any]]:
-    files = [file for file in sorted(CASES_FOLDER.glob("*.json")) if file.name not in UNSUPPORTED_FILES]
-    cases = [case for file in files for case in json.loads(file.read_text())]
-    return [case for case in cases if case["name"] not in UNSUPPORTED_CASES]
+    files = [file for file in sorted((SPEC_FOLDER / "cases").glob("*.json")) if file.name not in UNSUPPORTED_FILES]
+    return [case for file in files for case in json.loads(file.read_text())]
 
 
 class Quote(pydantic.BaseModel):
@@ -49,13 +48,64 @@ class HttpError(Exception):
         self.__dict__.update(properties)
 
 
-def convert_reply(reply: dict[str, Any]) -> httpx2.Response | str:
+class OutOfStock(Exception):
+    def __init__(self, sku: str) -> None:
+        super().__init__(sku)
+        self.sku = sku
+
+
+class NotForSale(Exception): ...
+
+
+class ToolFailure(Exception): ...
+
+
+class CaseTools:
+    """The tools of `decoratedFunction.json`, with the results it lists or the case's own."""
+
+    def __init__(self, case_results: dict[str, list[dict[str, Any]]]) -> None:
+        definitions = DECORATED_FUNCTION["investigationTools"] + DECORATED_FUNCTION["resultTools"]
+        self._results = {definition["name"]: definition["results"] for definition in definitions} | case_results
+        self.runs: list[dict[str, object]] = []
+
+    def look_up(self, product: str) -> object:
+        """Looks up a product."""
+        return self._run("look_up", {"product": product})
+
+    def list_price(self, qty: float) -> Quote:
+        """Returns the list price."""
+        return Quote.model_validate(self._run("list_price", {"qty": qty}))
+
+    def _run(self, name: str, tool_input: dict[str, object]) -> object:
+        earlier_runs = [run for run in self.runs if run["tool"] == name]
+        self.runs.append({"tool": name, "input": tool_input})
+        results = self._results[name]
+        result = results[min(len(earlier_runs), len(results) - 1)]
+        if "throws" in result:
+            raise ToolFailure(result["throws"])
+        if "throwsFatalError" in result:
+            raise TrypatchFatalError(result["throwsFatalError"])
+        return result["returns"]
+
+
+def convert_reply(reply: dict[str, Any]) -> httpx2.Response | str | ToolCalls:
     if "httpError" in reply:
         http_error = reply["httpError"]
         body = http_error["body"]
         text = body if isinstance(body, str) else json.dumps(body)
         return httpx2.Response(http_error["status"], headers=http_error.get("headers"), text=text)
+    if "toolCalls" in reply:
+        tool_calls: ToolCalls = reply["toolCalls"]
+        return tool_calls
     return str(reply["text"]) if "text" in reply else json.dumps(reply["answer"])
+
+
+def describe_error(error: BaseException | None) -> dict[str, object]:
+    return {"name": type(error).__name__, "message": str(error), "parameter": vars(error)}
+
+
+def rename_to_snake_case(options: dict[str, Any]) -> dict[str, Any]:
+    return {to_snake(name): value for name, value in options.items()}
 
 
 def run_in_event_loop(
@@ -83,11 +133,18 @@ def test_shared_case(
     case: dict[str, Any], is_async: bool, service_name: ServiceName, caplog: pytest.LogCaptureFixture
 ) -> None:
     provider = ScriptedProvider(service_name, [convert_reply(reply) for reply in case["providerReplies"]])
-    behavior = case.get("options", {}).get("investigationBehavior", {})
+    options = {name: rename_to_snake_case(changed) for name, changed in case.get("options", {}).items()}
+    tools = CaseTools(case.get("toolResults", {}))
     decorate = trypatch(
         ai_investigation=AiInvestigation(
-            investigation_provider=provider.create_options(is_async=is_async),
-            investigation_behavior=InvestigationBehavior(**{to_snake(name): value for name, value in behavior.items()}),
+            investigation_provider=provider.create_options(
+                is_async=is_async, **options.get("investigationProvider", {})
+            ),
+            investigation_behavior=InvestigationBehavior(**options.get("investigationBehavior", {})),
+            redact_config=RedactConfig(**options.get("redactConfig", {})),
+            investigation_tools=[tool(tools.look_up)],
+            result_tools=[tool(tools.list_price)],
+            custom_errors=[CustomError(error_class=OutOfStock, propagate=True), CustomError(error_class=NotForSale)],
         )
     )
     [call] = case["calls"]
@@ -103,14 +160,19 @@ def test_shared_case(
     expected = call["expected"]
     if "returns" in expected:
         assert get(call["order"]).model_dump(exclude_none=True) == expected["returns"]
-    else:
-        assert expected["throws"] == "originalError"
+    elif expected["throws"] == "originalError":
         with pytest.raises(HttpError) as raised:
             get(call["order"])
         assert raised.value is original_error
         [logged] = [record for record in caplog.records if record.levelno == logging.ERROR]
         assert logged.exc_info
-        logged_error = logged.exc_info[1]
-        described = {"name": type(logged_error).__name__, "message": str(logged_error)}
-        assert described.items() >= ((expected["outcome"] or {}).get("error") or {}).items()
+        logged_error = describe_error(logged.exc_info[1])
+        assert logged_error.items() >= ((expected["outcome"] or {}).get("error") or {}).items()
+    else:
+        with pytest.raises((OutOfStock, TrypatchFatalError)) as propagated:
+            get(call["order"])
+        assert describe_error(propagated.value).items() >= expected["throws"].items()
     assert len(provider.requests) == case["expected"]["providerRequests"]
+    assert tools.runs == case["expected"]["toolRuns"]
+    for hidden_text in case["expected"].get("neverSentToProvider", []):
+        assert all(hidden_text not in request for request in provider.requests)

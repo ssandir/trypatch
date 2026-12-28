@@ -11,8 +11,8 @@ from typing import Any
 from .errors import TrypatchConfigError
 from .failed_call.call import read_failed_call
 from .investigation.ai_investigator import AiInvestigator
-from .options import AiInvestigation
-from .runtimes import run_without_event_loop
+from .investigation.runtimes import run_without_event_loop
+from .options.ai_investigation import AiInvestigation
 
 logger = logging.getLogger("trypatch")
 
@@ -103,7 +103,7 @@ async def _recover(
     error: Exception,
     start: CallStart,
 ) -> RecoveredValue | None:
-    """`None` when the caller should get the original error."""
+    """`None` when the caller should get the original error. Raises the error that propagates."""
     duration_ms = round((time.monotonic() - start.monotonic_seconds) * 1000)
     try:
         failed_call = read_failed_call(
@@ -113,6 +113,9 @@ async def _recover(
     except Exception as investigation_error:  # noqa: BLE001 - whatever goes wrong here, the caller gets the original error.
         _log_failure(function, investigation_error)
         return None
+    if outcome.error is not None and outcome.propagates:
+        # What a result tool's error came from says more than the original error.
+        raise outcome.error from outcome.error.__cause__ or outcome.error.__context__ or error
     if outcome.error is not None:
         _log_failure(function, outcome.error)
         return None

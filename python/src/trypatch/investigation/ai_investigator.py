@@ -5,16 +5,18 @@ from types import FunctionType
 import httpx2
 
 from .._core import DecoratedFunction
-from ..core_options import create_core_function
 from ..errors import TrypatchConfigError
 from ..failed_call.call import FailedCall
 from ..failed_call.core_json import convert_to_core_json
 from ..failed_call.source_code import read_source_code
-from ..options import AiInvestigation
-from ..return_type import read_result_type
-from ..runtimes import AsyncRuntime, Runtime, SyncRuntime
+from ..options.ai_investigation import AiInvestigation
+from ..options.core_options import create_core_function
+from ..options.custom_errors import prepare_custom_error
 from .outcome import AppliedOutcome, OutcomeApplier
+from .return_type import read_result_type
+from .runtimes import AsyncRuntime, Runtime, SyncRuntime
 from .steps import run_steps
+from .tool_runner import ToolRunner
 
 logger = logging.getLogger("trypatch")
 
@@ -27,6 +29,8 @@ class AiInvestigator:
         self._options = options
         self._is_async = inspect.iscoroutinefunction(function)
         self._runtime = _create_runtime(function, options, is_async=self._is_async)
+        _reject_async_tools_of_sync_function(function, options, is_async=self._is_async)
+        self._custom_errors = [prepare_custom_error(definition) for definition in options.custom_errors]
         self._source_code = _read_allowed_source_code(function, options)
         self._prepared: tuple[DecoratedFunction, OutcomeApplier] | None = None
         try:
@@ -48,7 +52,8 @@ class AiInvestigator:
 
     def _prepare(self) -> tuple[DecoratedFunction, OutcomeApplier]:
         result_type = read_result_type(self._function, self._options.result_schema)
-        return create_core_function(self._options, result_type), OutcomeApplier(result_type)
+        core_function = create_core_function(self._options, result_type, self._custom_errors)
+        return core_function, OutcomeApplier(self._options, self._runtime, result_type, self._custom_errors)
 
     async def investigate(self, failed_call: FailedCall) -> AppliedOutcome:
         core_function, outcome_applier = self.prepare_unless_done()
@@ -57,7 +62,9 @@ class AiInvestigator:
             function_kind="Python async function" if self._is_async else "Python function",
             source_code=self._source_code,
         )
-        return await run_steps(core_function.start_investigation(core_json), self._runtime, outcome_applier)
+        investigation = core_function.start_investigation(core_json)
+        tool_runner = ToolRunner(self._options, self._runtime, failed_call)
+        return await run_steps(investigation, self._runtime, tool_runner, outcome_applier)
 
 
 def _create_runtime(function: FunctionType, options: AiInvestigation, *, is_async: bool) -> Runtime:
@@ -70,6 +77,12 @@ def _create_runtime(function: FunctionType, options: AiInvestigation, *, is_asyn
         f"{function.__qualname__} is {'an async' if is_async else 'a sync'} function, so http_client has to be an "
         f"httpx2.{'AsyncClient' if is_async else 'Client'}"
     )
+
+
+def _reject_async_tools_of_sync_function(function: FunctionType, options: AiInvestigation, *, is_async: bool) -> None:
+    for tool in (*options.investigation_tools, *options.result_tools):
+        if tool.is_async and not is_async:
+            raise TrypatchConfigError(f"{function.__qualname__} is a sync function, so tool {tool.name} can't be async")
 
 
 def _read_allowed_source_code(function: FunctionType, options: AiInvestigation) -> str | None:

@@ -3,6 +3,10 @@ class TrypatchConfigError(Exception):
     defined after it."""
 
 
+class TrypatchFatalError(Exception):
+    """Raise it in a result tool when the caller should get this error instead of the original one."""
+
+
 class TrypatchCannotDetermineError(Exception):
     """The AI had too little information to work out a correct return value."""
 

@@ -4,13 +4,16 @@ import logging
 import httpx2
 
 from .._core import Investigation
-from ..runtimes import HttpRequest, Runtime
 from .outcome import AppliedOutcome, OutcomeApplier
+from .runtimes import HttpRequest, Runtime
+from .tool_runner import ToolRunner
 
 logger = logging.getLogger("trypatch")
 
 
-async def run_steps(investigation: Investigation, runtime: Runtime, outcome_applier: OutcomeApplier) -> AppliedOutcome:
+async def run_steps(
+    investigation: Investigation, runtime: Runtime, tool_runner: ToolRunner, outcome_applier: OutcomeApplier
+) -> AppliedOutcome:
     """`Step` in the core's `steps/mod.rs` describes each step and its reply."""
     applied_outcome: AppliedOutcome | None = None
     reply: object = None
@@ -28,9 +31,12 @@ async def run_steps(investigation: Investigation, runtime: Runtime, outcome_appl
             case "log":
                 logger.warning("%s", step["message"])
                 reply = None
+            case "runTools":
+                reply = await tool_runner.run_all(step["calls"])
             case "applyOutcome":
-                applied_outcome = outcome_applier.apply(step["outcome"])
-                reply = None
+                applied_outcome = await outcome_applier.apply(step["outcome"])
+                result_tool_failed = step["outcome"]["type"] == "resultTool" and applied_outcome.error is not None
+                reply = str(applied_outcome.error) if result_tool_failed else None
             case "acquireLimiterSlot" | "releaseLimiterSlot":
                 reply = None
             case "failed":
