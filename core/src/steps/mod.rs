@@ -20,16 +20,16 @@ pub enum Step {
     /// Check each input with the tool's own schema and run the tools, at the same time where possible. The reply is a list
     /// with one [`ToolReply`] for each call, in the same order.
     RunTools { calls: Vec<ToolCall> },
-    /// The reply is the text last written for the key, or `null`. It's in the consumer's store, or without one in this
-    /// process. End the investigation when the store fails.
+    /// Read the text last written for the key, from the consumer's store, or without one from this process. The reply is a
+    /// [`ReadMemoryReply`].
     ReadMemory { key: String },
-    /// Replace what the key had. The reply is `null`. End the investigation when the store fails.
+    /// Replace what the key had. The reply is `null`, or a text that says why the store failed.
     WriteMemory { key: String, value: String },
     /// Check the outcome's payload with the consumer's schemas, but don't run its result tool or report it. The reply is
     /// `null` when it fits, otherwise a text that says what's wrong.
     CheckOutcome { outcome: Outcome },
     /// Check the outcome's payload with the consumer's schemas, run its result tool, and report how the call ends. The
-    /// reply is `null`.
+    /// reply is `null`, or a text that says why the result tool failed.
     ApplyOutcome {
         outcome: Outcome,
         source: OutcomeSource,
@@ -90,5 +90,14 @@ pub struct ToolCall {
 pub enum ToolReply {
     Output(Value),
     /// Shown to the model, which can then try something else.
+    Error(String),
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ReadMemoryReply {
+    /// `null` when nothing was written for the key yet.
+    Value(Option<String>),
+    /// Why the store failed.
     Error(String),
 }

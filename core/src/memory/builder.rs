@@ -1,11 +1,15 @@
 //! Builders, the part of an entry that computes the outcome for a call.
 use crate::conversation::built_in_tools::{TEST_CEL_EXPRESSION, built_in_tool_name};
+use crate::conversation::redaction::ConversationRedactor;
+use crate::conversation::tools::Toolset;
 use crate::expressions::{BuilderExpression, CallVariables};
+use crate::providers::ModelToolCall;
+use crate::steps::ToolReply;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 /// A builder as the model writes it and memory stores it.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BuilderSource {
     /// Run in order.
@@ -14,7 +18,7 @@ pub struct BuilderSource {
     pub outcome_expression: String,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -43,7 +47,24 @@ impl StepSource {
 
 enum Step {
     Expression(BuilderExpression),
-    ToolCall,
+    ToolCall {
+        tool_name: String,
+        input_expression: BuilderExpression,
+    },
+}
+
+/// Why there is no outcome for a call.
+pub enum BuildError {
+    /// An expression or a tool failed, so the entry is no good for this call.
+    BuilderFailed(String),
+    /// Nothing is wrong with the entry, but the investigation can't go on.
+    InvestigationFailed(String),
+}
+
+/// What a builder gives for a call.
+pub struct BuilderResult {
+    pub outcome_without_explanation: Value,
+    pub step_results: Map<String, Value>,
 }
 
 pub struct Builder {
@@ -95,6 +116,66 @@ impl Builder {
             .evaluate(call_variables, &step_results)
             .map(Some)
     }
+
+    /// Steps run one at a time, since each can read the results before it.
+    pub async fn build(
+        &self,
+        call_variables: &CallVariables,
+        toolset: &Toolset<'_>,
+        redactor: &mut ConversationRedactor,
+    ) -> Result<BuilderResult, BuildError> {
+        let mut step_results = Map::new();
+        for (name, step) in &self.named_steps {
+            let failed = |error: String| BuildError::BuilderFailed(in_step(name, &error));
+            let evaluate = |expression: &BuilderExpression| {
+                let result = expression.evaluate(call_variables, &step_results);
+                result.map_err(failed)
+            };
+            let result = match step {
+                Step::Expression(expression) => evaluate(expression)?,
+                Step::ToolCall {
+                    tool_name,
+                    input_expression,
+                } => {
+                    let input = evaluate(input_expression)?;
+                    let reply = run_tool(toolset, redactor, tool_name, input).await;
+                    match reply.map_err(BuildError::InvestigationFailed)? {
+                        ToolReply::Output(output) => output,
+                        ToolReply::Error(error) => {
+                            return Err(failed(format!("{tool_name} failed: {error}")));
+                        }
+                    }
+                }
+            };
+            step_results.insert(name.clone(), result);
+        }
+        let outcome_without_explanation = self
+            .outcome_expression
+            .evaluate(call_variables, &step_results)
+            .map_err(BuildError::BuilderFailed)?;
+        Ok(BuilderResult {
+            outcome_without_explanation,
+            step_results,
+        })
+    }
+}
+
+async fn run_tool(
+    toolset: &Toolset<'_>,
+    redactor: &mut ConversationRedactor,
+    tool_name: &str,
+    input: Value,
+) -> Result<ToolReply, String> {
+    let call = ModelToolCall {
+        name: tool_name.to_owned(),
+        input,
+    };
+    match toolset.run(vec![call], redactor).await?.pop() {
+        // `encode` can reply with a placeholder, but the next steps need the value itself.
+        Some(ToolReply::Output(output)) => redactor.restore_value(output).map(ToolReply::Output),
+        Some(error) => Ok(error),
+        None => Err(format!("{tool_name} got no reply")),
+    }
 }
 
 /// Later expressions read the step's result as `steps.<name>`.
@@ -119,7 +200,10 @@ fn compile_step(step: &StepSource) -> Result<Step, String> {
                     "{tool_name} only exists while you write memory, so a step can't call it"
                 ));
             }
-            BuilderExpression::compile(input_expression).map(|_| Step::ToolCall)
+            Ok(Step::ToolCall {
+                tool_name: tool_name.clone(),
+                input_expression: BuilderExpression::compile(input_expression)?,
+            })
         }
     }
 }

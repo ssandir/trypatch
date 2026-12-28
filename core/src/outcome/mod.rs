@@ -51,6 +51,10 @@ pub enum Outcome {
 #[serde(rename_all = "camelCase")]
 pub enum OutcomeSource {
     Investigation,
+    /// An entry built it, without a request to the provider.
+    Memory,
+    /// An entry built it, and the model confirmed or adjusted the entry.
+    MemoryConfirmation,
 }
 
 /// Reads the answer `{ "outcome": … }`.
@@ -86,6 +90,17 @@ impl Outcome {
             | Self::Uncertain { explanation, .. }
             | Self::NoApplicableOutcome { explanation, .. } => explanation,
         }
+    }
+
+    pub fn with_explanation(mut self, new_explanation: String) -> Self {
+        let (Self::Error { explanation, .. }
+        | Self::ResultTool { explanation, .. }
+        | Self::Result { explanation, .. }
+        | Self::CannotDetermine { explanation, .. }
+        | Self::Uncertain { explanation, .. }
+        | Self::NoApplicableOutcome { explanation, .. }) = &mut self;
+        *explanation = new_explanation;
+        self
     }
 }
 

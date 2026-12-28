@@ -21,7 +21,7 @@ const SHOWN_ERROR_BODY_CHARACTERS: usize = 500;
 pub struct Conversation<'a> {
     library: &'a LanguageLibrary,
     provider: &'a ProviderOptions,
-    redactor: ConversationRedactor,
+    pub redactor: ConversationRedactor,
     toolset: &'a Toolset<'a>,
     model_message_history: ModelMessageHistory<'a>,
 }

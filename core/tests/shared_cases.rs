@@ -6,23 +6,6 @@ use std::collections::HashMap;
 use std::fs::read_to_string;
 use trypatch_core::api::DecoratedFunction;
 
-/// What the core can't do yet: reuse, confirm and adjust entries. Remove a case once it passes.
-const CASES_NOT_BUILT_YET: [&str; 14] = [
-    "learns an outcome, confirms it, then reuses it without the provider",
-    "asks again when the matcher doesn't accept the call",
-    "adjusts a matcher that accepts another failure, then learns that one too",
-    "adjusts a builder that gives the wrong outcome",
-    "runs a builder's tool step when it reuses the entry",
-    "runs a built-in tool as a builder's step",
-    "investigates again when a builder's tool step names an unknown tool",
-    "investigates again when the builder fails for a later call",
-    "investigates again when the built result doesn't fit the schema",
-    "stops reusing an entry whose result tool fails",
-    "doesn't reuse an entry whose result tool failed for the call that taught it",
-    "reuses a custom error",
-    "reads JSON text in the error with parseJson",
-    "restores redacted values in what it remembers",
-];
 const PROVIDERS: [&str; 3] = ["claude", "openai", "openai-compatible"];
 const TOPICS: [&str; 5] = ["memory", "outcomes", "providerErrors", "redaction", "tools"];
 
@@ -221,11 +204,17 @@ impl SimulatedLibrary<'_> {
                     let body = step["body"].as_str().unwrap();
                     self.sent_bodies.push(body.to_owned());
                     let body: Value = serde_json::from_str(body).unwrap();
-                    self.sent_schema = self.find_schema(&body).clone();
+                    let schema = self.find_schema(&body);
+                    // A request to confirm an entry asks for no outcome.
+                    if schema["properties"].get("outcome").is_some() {
+                        self.sent_schema = schema.clone();
+                    }
                     self.reply_as_provider()
                 }
                 "wait" | "log" => Value::Null,
-                "readMemory" => json!(self.stored_memory.get(step["key"].as_str().unwrap())),
+                "readMemory" => {
+                    json!({ "value": self.stored_memory.get(step["key"].as_str().unwrap()) })
+                }
                 "writeMemory" => {
                     let text = |name: &str| step[name].as_str().unwrap().to_owned();
                     self.stored_memory.insert(text("key"), text("value"));
@@ -241,7 +230,9 @@ impl SimulatedLibrary<'_> {
                     .collect(),
                 "applyOutcome" => {
                     call_end = self.apply_outcome(&step["outcome"], &step["source"]);
-                    Value::Null
+                    let ran_result_tool = step["outcome"]["type"] == "resultTool";
+                    let error = &call_end["outcome"]["error"];
+                    json!((ran_result_tool && !error.is_null()).then(|| error.to_string()))
                 }
                 "finished" | "failed" => return call_end,
                 unknown => panic!("The core asked for an unknown step: {unknown}"),
@@ -417,7 +408,17 @@ fn describe_stored_memory(stored_memory: &HashMap<String, String>) -> Value {
             "nonMatchingCalls": items(&entry["nonMatchingCalls"]).len(),
         })
     });
-    json!({ "entries": entries.collect::<Vec<_>>(), "failedEntries": [] })
+    let failed_entries = items(&stored["failedEntries"]).iter().map(|failed| {
+        json!({
+            "matcher": failed["matcher"],
+            "builder": failed["builder"],
+            "failure": failed["failure"]["type"],
+        })
+    });
+    json!({
+        "entries": entries.collect::<Vec<_>>(),
+        "failedEntries": failed_entries.collect::<Vec<_>>(),
+    })
 }
 
 fn run(provider: &str, decorated_function: &Value, case: &Value) -> Value {
@@ -474,11 +475,7 @@ fn behaves_as_the_shared_cases_describe() {
             });
             for provider in PROVIDERS {
                 let actual = run(provider, &decorated_function, case);
-                if CASES_NOT_BUILT_YET.contains(&name) {
-                    if actual == expected {
-                        differences.push(format!("{name}, with {provider}: passes by now"));
-                    }
-                } else if actual != expected {
+                if actual != expected {
                     differences.push(format!(
                         "{name}, with {provider}\n  expected {expected}\n  actual   {actual}"
                     ));

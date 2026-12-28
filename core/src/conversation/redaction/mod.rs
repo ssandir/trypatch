@@ -39,7 +39,7 @@ impl ConversationRedactor {
 
     /// The output as text, which is how the model sees it. `redact` finds values under names such as `pin`, and
     /// `redact_str` finds secrets in the names themselves.
-    fn redact_tool_output(&mut self, output: Value) -> Result<Value, String> {
+    pub fn redact_tool_output(&mut self, output: Value) -> Result<Value, String> {
         let Some(vault) = &mut self.vault else {
             return Ok(output);
         };

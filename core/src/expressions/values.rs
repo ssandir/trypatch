@@ -4,7 +4,7 @@ use cel::{Context, ExecutionError};
 use chrono::{DateTime, Utc};
 use data_encoding::BASE64;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -28,6 +28,13 @@ pub struct CallData {
     pub args: Value,
     pub started_at: DateTime<Utc>,
     pub duration_ms: f64,
+}
+
+impl CallData {
+    /// For the model: dates are text here, as in the first prompt.
+    pub fn error_and_args_as_plain_json(&self) -> Result<Value, String> {
+        to_json(&to_cel(&json!({ "error": self.error, "args": self.args })))
+    }
 }
 
 /// What every expression can read about the failed call.

@@ -47,7 +47,7 @@ pub fn build_learning_schema(answer_schema: &Value) -> Value {
     ]))
 }
 
-fn build_builder_schema(description: &str) -> Value {
+pub fn build_builder_schema(description: &str) -> Value {
     let name =
         text_schema("Identifier later expressions read the step's result by, as `steps.<name>`.");
     let expression_step = described(
@@ -92,7 +92,7 @@ fn build_builder_schema(description: &str) -> Value {
     )
 }
 
-fn described(description: &str, mut schema: Map<String, Value>) -> Value {
+pub fn described(description: &str, mut schema: Map<String, Value>) -> Value {
     schema.insert("description".to_owned(), json!(description));
     Value::Object(schema)
 }

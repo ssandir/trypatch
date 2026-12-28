@@ -1,7 +1,9 @@
 //! An investigation is ordinary async code that each step suspends until the library passes the reply in.
 use crate::outcome::{Outcome, OutcomeSource};
 use crate::shared::json;
-use crate::steps::{HttpReply, HttpRequest, LogLevel, McpTool, Step, ToolCall, ToolReply};
+use crate::steps::{
+    HttpReply, HttpRequest, LogLevel, McpTool, ReadMemoryReply, Step, ToolCall, ToolReply,
+};
 use serde::de::DeserializeOwned;
 use std::collections::HashMap;
 use std::future::poll_fn;
@@ -46,11 +48,17 @@ impl LanguageLibrary {
     }
 
     pub async fn read_memory(&self, key: String) -> Result<Option<String>, String> {
-        self.ask_for(Step::ReadMemory { key }).await
+        match self.ask_for(Step::ReadMemory { key }).await? {
+            ReadMemoryReply::Value(value) => Ok(value),
+            ReadMemoryReply::Error(error) => Err(format!("Reading memory failed: {error}")),
+        }
     }
 
     pub async fn write_memory(&self, key: String, value: String) -> Result<(), String> {
-        self.ask_for(Step::WriteMemory { key, value }).await
+        match self.ask_for(Step::WriteMemory { key, value }).await? {
+            None => Ok(()),
+            Some::<String>(error) => Err(format!("Writing memory failed: {error}")),
+        }
     }
 
     /// What's wrong with the outcome's payload, or `None` when it fits the consumer's schemas.
@@ -58,11 +66,12 @@ impl LanguageLibrary {
         self.ask_for(Step::CheckOutcome { outcome }).await
     }
 
+    /// Why the outcome's result tool failed, or `None` when it didn't.
     pub async fn apply_outcome(
         &self,
         outcome: Outcome,
         source: OutcomeSource,
-    ) -> Result<(), String> {
+    ) -> Result<Option<String>, String> {
         self.ask_for(Step::ApplyOutcome { outcome, source }).await
     }
 

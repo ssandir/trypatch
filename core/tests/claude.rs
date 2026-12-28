@@ -445,7 +445,7 @@ fn offers_and_runs_the_expression_test_tool_when_memory_is_on() {
         "investigationBehavior": { "allowSafeToolbox": false },
         "memory": {},
     }));
-    let request = next_step(&mut investigation, None);
+    let request = ask_with_empty_memory(&mut investigation);
     let tools = &sent_body(&request)["tools"];
     assert_eq!(tools.as_array().unwrap().len(), 1);
     assert_eq!(tools[0]["name"], "trypatch_builtin_test_cel_expression");
@@ -489,6 +489,19 @@ fn offers_and_runs_the_expression_test_tool_when_memory_is_on() {
     assert_eq!(shown(5), (too_long, false));
 }
 
+/// The request to the provider, after reading memory for entries to reuse, to confirm, and to show as failed.
+fn ask_with_empty_memory(investigation: &mut Investigation) -> Value {
+    assert_eq!(next_step(investigation, None)["type"], "readMemory");
+    let nothing_stored = json!({ "value": null });
+    for _ in 0..2 {
+        let step = next_step(investigation, Some(nothing_stored.clone()));
+        assert_eq!(step["type"], "readMemory");
+    }
+    let request = next_step(investigation, Some(nothing_stored));
+    assert_eq!(request["type"], "sendHttpRequest");
+    request
+}
+
 fn learning_reply(result: Value, matcher: &str) -> Value {
     let answer = json!({
         "outcome": { "type": "result", "explanation": "because", "result": result },
@@ -504,7 +517,7 @@ fn learning_reply(result: Value, matcher: &str) -> Value {
 fn stores_what_the_model_learned_before_it_applies_the_outcome() {
     let memory = json!({ "memory": { "namespace": "prices" } });
     let mut investigation = start_investigation(memory);
-    next_step(&mut investigation, None);
+    ask_with_empty_memory(&mut investigation);
     let step = next_step(
         &mut investigation,
         Some(learning_reply(json!(4), "error.status == 429")),
@@ -515,7 +528,7 @@ fn stores_what_the_model_learned_before_it_applies_the_outcome() {
     let step = next_step(&mut investigation, Some(Value::Null));
     assert_eq!(step, json!({ "type": "readMemory", "key": key }));
 
-    let from_another_version = json!(r#"{ "version": 1, "entries": {} }"#);
+    let from_another_version = json!({ "value": r#"{ "version": 1, "entries": {} }"# });
     let step = next_step(&mut investigation, Some(from_another_version));
     assert_eq!(
         step["message"],
@@ -548,7 +561,7 @@ fn stores_what_the_model_learned_before_it_applies_the_outcome() {
 #[test]
 fn applies_but_doesnt_store_an_outcome_later_calls_shouldnt_get() {
     let mut doesnt_fit = start_investigation(json!({ "memory": {} }));
-    next_step(&mut doesnt_fit, None);
+    ask_with_empty_memory(&mut doesnt_fit);
     let learned = learning_reply(json!("four"), "error.status == 429");
     next_step(&mut doesnt_fit, Some(learned));
     let step = next_step(&mut doesnt_fit, Some(json!("The result isn't a number")));
@@ -556,7 +569,7 @@ fn applies_but_doesnt_store_an_outcome_later_calls_shouldnt_get() {
 
     let no_retries = json!({ "memory": { "expressionRetries": 0 } });
     let mut fails_its_check = start_investigation(no_retries);
-    next_step(&mut fails_its_check, None);
+    ask_with_empty_memory(&mut fails_its_check);
     let learned = learning_reply(json!(5), "error.status == 429");
     next_step(&mut fails_its_check, Some(learned));
     let step = next_step(&mut fails_its_check, Some(Value::Null));
@@ -567,4 +580,338 @@ fn applies_but_doesnt_store_an_outcome_later_calls_shouldnt_get() {
     );
     let step = next_step(&mut fails_its_check, Some(Value::Null));
     assert_eq!(step["type"], "applyOutcome");
+}
+
+const DOUBLES_THE_QUANTITY: &str = "{'type': 'result', 'result': args[0].qty * 2.0}";
+
+fn stored_call() -> Value {
+    json!({
+        "functionName": "getQuote",
+        "error": { "status": 429 },
+        "args": [{ "placedAt": { "$trypatch": { "timestamp": "2026-12-01T08:00:00Z" } } }],
+        "startedAt": "2026-12-24T09:00:00Z",
+        "durationMs": 12,
+    })
+}
+
+/// An entry with enough confirmations to be reused.
+fn trusted_entry(outcome_expression: &str) -> Value {
+    json!({
+        "matcher": "error.status == 429",
+        "builder": { "steps": [], "outcomeExpression": outcome_expression },
+        "confirmations": 3,
+        "explanation": "because",
+        "firstCall": stored_call(),
+        "nonMatchingCalls": [],
+        "rememberedAt": "2026-12-24T09:00:00Z",
+        "lastMatchedAt": "2026-12-24T09:58:00Z",
+    })
+}
+
+fn failed_entry(message: &str) -> Value {
+    json!({
+        "matcher": "error.status == 429",
+        "builder": { "steps": [], "outcomeExpression": "args[0].price" },
+        "explanation": "because",
+        "firstCall": stored_call(),
+        "failedCall": stored_call(),
+        "failedAt": "2026-12-24T09:30:00Z",
+        "failure": { "type": "builderFailed", "message": message },
+    })
+}
+
+fn memory_reply(entries: Value, failed_entries: Value) -> Value {
+    let stored = json!({ "version": 5, "entries": entries, "failedEntries": failed_entries });
+    json!({ "value": stored.to_string() })
+}
+
+fn written_memory(step: &Value) -> Value {
+    assert_eq!(step["type"], "writeMemory");
+    serde_json::from_str(step["value"].as_str().unwrap()).unwrap()
+}
+
+#[test]
+fn reuses_a_trusted_entry_and_records_the_match_once_a_minute() {
+    let mut investigation = start_investigation(json!({ "memory": {} }));
+    next_step(&mut investigation, None);
+    let entry = trusted_entry(DOUBLES_THE_QUANTITY);
+    let stored = memory_reply(json!([entry]), json!([]));
+    let step = next_step(&mut investigation, Some(stored.clone()));
+    assert_eq!(step["type"], "checkOutcome");
+    let step = next_step(&mut investigation, Some(Value::Null));
+    let outcome = json!({ "type": "result", "explanation": "because", "result": 6 });
+    assert_eq!(
+        step,
+        json!({ "type": "applyOutcome", "outcome": outcome, "source": "memory" })
+    );
+    let step = next_step(&mut investigation, Some(Value::Null));
+    assert_eq!(step["type"], "readMemory");
+    let step = next_step(&mut investigation, Some(stored));
+    let last_matched_at = &written_memory(&step)["entries"][0]["lastMatchedAt"];
+    assert_eq!(last_matched_at, "2026-12-24T10:00:00.012Z");
+
+    let mut within_a_minute = start_investigation(json!({ "memory": {} }));
+    next_step(&mut within_a_minute, None);
+    let mut entry = trusted_entry(DOUBLES_THE_QUANTITY);
+    entry["lastMatchedAt"] = json!("2026-12-24T09:59:30Z");
+    let stored = memory_reply(json!([entry]), json!([]));
+    next_step(&mut within_a_minute, Some(stored));
+    next_step(&mut within_a_minute, Some(Value::Null));
+    let step = next_step(&mut within_a_minute, Some(Value::Null));
+    assert_eq!(step, json!({ "type": "finished" }));
+}
+
+#[test]
+fn tries_the_next_entry_when_a_builder_fails() {
+    let mut investigation = start_investigation(json!({ "memory": {} }));
+    next_step(&mut investigation, None);
+    let broken = trusted_entry("args[0].price");
+    let entries = json!([broken, trusted_entry(DOUBLES_THE_QUANTITY)]);
+    let failed_entries = json!([
+        failed_entry("first"),
+        failed_entry("second"),
+        failed_entry("third"),
+    ]);
+    let stored = memory_reply(entries, failed_entries);
+    let step = next_step(&mut investigation, Some(stored.clone()));
+    assert_eq!(
+        step["message"],
+        "A memory entry won't be used anymore, because its builder failed: CEL evaluation failed: No such key: price"
+    );
+    next_step(&mut investigation, Some(Value::Null));
+    let step = next_step(&mut investigation, Some(stored));
+    let written = written_memory(&step);
+    assert_eq!(written["entries"].as_array().unwrap().len(), 1);
+    let latest = &written["failedEntries"][2];
+    assert_eq!(latest["explanation"], "because");
+    assert_eq!(latest["failedAt"], "2026-12-24T10:00:00.012Z");
+    let failed_entries = written["failedEntries"].as_array().unwrap().iter();
+    let messages: Vec<_> = failed_entries
+        .map(|failed| &failed["failure"]["message"])
+        .collect();
+    assert_eq!(
+        json!(messages),
+        json!([
+            "second",
+            "third",
+            "CEL evaluation failed: No such key: price"
+        ])
+    );
+    let step = next_step(&mut investigation, Some(Value::Null));
+    assert_eq!(step["type"], "checkOutcome");
+    assert_eq!(step["outcome"]["result"], 6);
+}
+
+#[test]
+fn shows_the_model_failed_entries_for_the_same_failure() {
+    let mut investigation = start_investigation(json!({ "memory": {} }));
+    next_step(&mut investigation, None);
+    let mut for_another_failure = failed_entry("another failure");
+    for_another_failure["matcher"] = json!("error.status == 500");
+    let mut with_long_call = failed_entry("no price");
+    with_long_call["failedCall"]["args"] = json!(["x".repeat(50_000)]);
+    let stored = memory_reply(json!([]), json!([for_another_failure, with_long_call]));
+    next_step(&mut investigation, Some(stored.clone()));
+    next_step(&mut investigation, Some(stored.clone()));
+    let request = next_step(&mut investigation, Some(stored));
+    let prompt = &sent_body(&request)["messages"][0]["content"][0]["text"];
+    let prompt = prompt.as_str().unwrap();
+    assert!(prompt.contains("Its builder failed with \"no price\" for this call:"));
+    assert!(
+        prompt.contains("\"placedAt\": \"2026-12-01T08:00:00+00:00\""),
+        "{prompt}"
+    );
+    assert!(prompt.contains("xxx... (cut short)"));
+    assert!(!prompt.contains("another failure"));
+}
+
+#[test]
+fn fails_when_the_store_does_unless_the_outcome_was_already_applied() {
+    let store_fails = json!({ "error": "connection refused" });
+    let mut before = start_investigation(json!({ "memory": {} }));
+    next_step(&mut before, None);
+    let step = next_step(&mut before, Some(store_fails.clone()));
+    let message = "Reading memory failed: connection refused";
+    assert_eq!(step, json!({ "type": "failed", "message": message }));
+
+    let mut after = start_investigation(json!({ "memory": {} }));
+    next_step(&mut after, None);
+    let entry = trusted_entry(DOUBLES_THE_QUANTITY);
+    let stored = memory_reply(json!([entry]), json!([]));
+    next_step(&mut after, Some(stored.clone()));
+    next_step(&mut after, Some(Value::Null));
+    next_step(&mut after, Some(Value::Null));
+    next_step(&mut after, Some(stored));
+    let step = next_step(&mut after, Some(json!("disk full")));
+    assert_eq!(
+        step["message"],
+        "Memory wasn't updated after its outcome was used: Writing memory failed: disk full"
+    );
+    let step = next_step(&mut after, Some(Value::Null));
+    assert_eq!(step, json!({ "type": "finished" }));
+}
+
+fn untrusted_entry(outcome_expression: &str) -> Value {
+    let mut entry = trusted_entry(outcome_expression);
+    entry["confirmations"] = json!(1);
+    entry["firstCall"]["args"] = json!([{ "qty": 1 }]);
+    entry
+}
+
+/// The request that asks the model about the only entry in memory. Its builder must have no tool steps.
+fn ask_to_confirm(investigation: &mut Investigation, entry: &Value) -> Value {
+    let stored = memory_reply(json!([entry]), json!([]));
+    next_step(investigation, None);
+    next_step(investigation, Some(stored.clone()));
+    let step = next_step(investigation, Some(stored.clone()));
+    assert_eq!(step["type"], "checkOutcome");
+    let step = next_step(investigation, Some(Value::Null));
+    assert_eq!(step["type"], "readMemory");
+    let request = next_step(investigation, Some(stored));
+    assert_eq!(request["type"], "sendHttpRequest");
+    request
+}
+
+fn verdict_reply(verdict: Value) -> Value {
+    claude_reply(&json!({ "verdict": verdict }).to_string(), "end_turn")
+}
+
+#[test]
+fn asks_the_model_about_an_entry_without_enough_confirmations() {
+    let mut investigation = start_investigation(json!({ "memory": {} }));
+    let mut entry = untrusted_entry(DOUBLES_THE_QUANTITY);
+    entry["nonMatchingCalls"] = json!([stored_call()]);
+    let request = ask_to_confirm(&mut investigation, &entry);
+    let prompt = &sent_body(&request)["messages"][0]["content"][0]["text"];
+    let prompt = prompt.as_str().unwrap();
+    for expected in [
+        "What's the price?\n\nA remembered matcher accepted this call.",
+        "Matcher: error.status == 429",
+        "\"result\":6",
+        "including the one that learned it: 1.",
+        "First remembered call, for which the builder is correct:\n{",
+        "Calls the matcher must not match, numbered:\n1. {",
+    ] {
+        assert!(prompt.contains(expected), "{expected} isn't in {prompt}");
+    }
+
+    let confirms = json!({ "type": "confirm", "explanation": "same failure" });
+    next_step(&mut investigation, Some(verdict_reply(confirms)));
+    let stored = memory_reply(json!([entry]), json!([]));
+    let step = next_step(&mut investigation, Some(stored));
+    assert_eq!(written_memory(&step)["entries"][0]["confirmations"], 2);
+    let step = next_step(&mut investigation, Some(Value::Null));
+    assert_eq!(step["source"], "memoryConfirmation");
+    assert_eq!(step["outcome"]["explanation"], "same failure");
+}
+
+#[test]
+fn hides_a_secret_a_builder_encoded_from_the_model_but_not_from_its_next_steps() {
+    let look_up = json!({ "name": "look_up", "description": "Looks up a customer." });
+    let mut investigation = start_investigation(json!({
+        "memory": {},
+        "investigationTools": [look_up],
+    }));
+    let mut entry = untrusted_entry("{'type': 'result', 'result': 1.0}");
+    let encodes = json!({
+        "type": "toolCall",
+        "name": "encoded",
+        "toolName": "trypatch_builtin_encode",
+        "inputExpression": "{'encoding': 'base64', 'value': args[0].email}",
+    });
+    let looks_up = json!({
+        "type": "toolCall",
+        "name": "found",
+        "toolName": "look_up",
+        "inputExpression": "{'authorization': steps.encoded}",
+    });
+    entry["builder"]["steps"] = json!([encodes, looks_up]);
+    let stored = memory_reply(json!([entry]), json!([]));
+    next_step(&mut investigation, None);
+    next_step(&mut investigation, Some(stored.clone()));
+    let encoded_email = "am9lQGV4YW1wbGUuY29t";
+    let step = next_step(&mut investigation, Some(stored.clone()));
+    assert_eq!(step["calls"][0]["input"]["authorization"], encoded_email);
+
+    let output = json!([{ "output": { "pin": "8261" } }]);
+    let step = next_step(&mut investigation, Some(output));
+    assert_eq!(step["type"], "checkOutcome");
+    next_step(&mut investigation, Some(Value::Null));
+    let request = next_step(&mut investigation, Some(stored));
+    let body = request["body"].as_str().unwrap();
+    assert!(body.contains("steps already ran for this call"));
+    for secret in ["joe@example.com", encoded_email, "8261"] {
+        assert!(!body.contains(secret), "{secret} is in {body}");
+    }
+}
+
+#[test]
+fn rejects_an_adjustment_that_breaks_what_the_entry_was_right_about() {
+    let adjust = |matcher: Value, outcome_expression: Option<&str>| {
+        let builder = outcome_expression
+            .map(|expression| json!({ "steps": [], "outcomeExpression": expression }));
+        json!({ "type": "adjust", "explanation": "not quite", "matcher": matcher, "builder": builder })
+    };
+    let cannot_be_used = "The model's adjustment of a memory entry can't be used: ";
+    for (verdict, expected) in [
+        (
+            adjust(Value::Null, None),
+            "The model adjusted a memory entry without changing it".to_owned(),
+        ),
+        (
+            adjust(json!("error.status == 500"), None),
+            format!("{cannot_be_used}the matcher returns false for the first remembered call"),
+        ),
+        (
+            adjust(json!("error.status > 400"), None),
+            format!("{cannot_be_used}the matcher returns true for call 1 it must not match"),
+        ),
+        (
+            adjust(Value::Null, Some("{'type': 'result', 'result': 5.0}")),
+            format!("{cannot_be_used}the builder changes the outcome of the first remembered call"),
+        ),
+        (
+            adjust(
+                Value::Null,
+                Some("{'type': 'result', 'result': args[0].qty == 1.0 ? 2.0 : args[0].price}"),
+            ),
+            format!("{cannot_be_used}CEL evaluation failed: No such key: price"),
+        ),
+    ] {
+        let mut investigation = start_investigation(json!({ "memory": {} }));
+        let mut entry = untrusted_entry(DOUBLES_THE_QUANTITY);
+        let mut non_matching_call = stored_call();
+        non_matching_call["error"]["status"] = json!(404);
+        entry["nonMatchingCalls"] = json!([non_matching_call]);
+        ask_to_confirm(&mut investigation, &entry);
+        let step = next_step(&mut investigation, Some(verdict_reply(verdict)));
+        assert_eq!(step, json!({ "type": "failed", "message": expected }));
+    }
+}
+
+#[test]
+fn forgets_an_entry_that_wrongly_accepted_too_many_calls() {
+    let mut investigation = start_investigation(json!({ "memory": { "maxNonMatchingCalls": 0 } }));
+    let entry = untrusted_entry(DOUBLES_THE_QUANTITY);
+    ask_to_confirm(&mut investigation, &entry);
+    let adjusts = json!({
+        "type": "adjust",
+        "explanation": "not quite",
+        "matcher": "args[0].qty == 1.0",
+        "builder": null,
+    });
+    let step = next_step(&mut investigation, Some(verdict_reply(adjusts)));
+    assert_eq!(
+        step["message"],
+        "Forgetting a memory entry, because its matcher wrongly accepted more than 0 calls"
+    );
+    next_step(&mut investigation, Some(Value::Null));
+    let stored = memory_reply(json!([entry]), json!([]));
+    let step = next_step(&mut investigation, Some(stored));
+    assert_eq!(written_memory(&step)["entries"], json!([]));
+    next_step(&mut investigation, Some(Value::Null));
+    let request = next_step(&mut investigation, Some(json!({ "value": null })));
+    let messages = &sent_body(&request)["messages"];
+    let prompt = messages[2]["content"][0]["text"].as_str().unwrap();
+    assert!(prompt.starts_with("The adjustment is saved"), "{prompt}");
 }

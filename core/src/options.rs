@@ -202,6 +202,8 @@ pub struct MemoryOptions {
     pub confirmations_required: u32,
     /// How often the model may fix expressions that fail their check.
     pub expression_retries: u32,
+    /// How many calls an entry's matcher may wrongly accept before the entry is forgotten instead of adjusted.
+    pub max_non_matching_calls: usize,
 }
 
 impl Default for MemoryOptions {
@@ -211,6 +213,7 @@ impl Default for MemoryOptions {
             // With fewer, one or two wrong investigations could decide every later call.
             confirmations_required: 3,
             expression_retries: 1,
+            max_non_matching_calls: 3,
         }
     }
 }
