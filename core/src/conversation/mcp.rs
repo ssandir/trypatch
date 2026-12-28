@@ -5,7 +5,7 @@ use crate::providers::{LONGEST_TOOL_NAME, is_allowed_in_tool_name};
 use crate::steps::McpTool;
 use crate::steps::stepped_investigation::LanguageLibrary;
 
-pub async fn offer_mcp_tools(
+pub async fn connect_and_list_mcp_tools(
     library: &LanguageLibrary,
     servers: &[McpServer],
 ) -> Result<Vec<OfferedTool>, String> {
@@ -15,8 +15,11 @@ pub async fn offer_mcp_tools(
     }
     let mut tools_by_server = library.connect_mcp_servers().await?;
     for server in servers {
-        // A server the library couldn't reach isn't in the reply.
-        let tools = tools_by_server.remove(&server.name).unwrap_or_default();
+        // The library has already logged why a server isn't in its reply.
+        let Some(tools) = tools_by_server.remove(&server.name) else {
+            continue;
+        };
+        warn_about_missing_tools(library, server, &tools).await?;
         for tool in tools {
             if is_allowed(server, &tool) {
                 offered_tools.push(offer_mcp_tool(server, tool)?);
@@ -24,6 +27,27 @@ pub async fn offer_mcp_tools(
         }
     }
     Ok(offered_tools)
+}
+
+async fn warn_about_missing_tools(
+    library: &LanguageLibrary,
+    server: &McpServer,
+    tools: &[McpTool],
+) -> Result<(), String> {
+    let allowed_tools = server.allowed_tools.iter().flatten();
+    let missing_tools: Vec<_> = allowed_tools
+        .filter(|name| !tools.iter().any(|tool| tool.name == **name))
+        .map(String::as_str)
+        .collect();
+    if missing_tools.is_empty() {
+        return Ok(());
+    }
+    let message = format!(
+        "The MCP server {} doesn't have these allowed tools: {}",
+        server.name,
+        missing_tools.join(", ")
+    );
+    library.log_warning(message).await
 }
 
 fn is_allowed(server: &McpServer, tool: &McpTool) -> bool {

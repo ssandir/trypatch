@@ -6,8 +6,8 @@ mod retry;
 
 pub use retry::delay_before_retry;
 
-use crate::json_text::replace_half_characters;
 use crate::options::{InvestigationTool, ProviderOptions};
+use crate::shared::json::replace_half_characters;
 use crate::steps::{HttpRequest, ToolReply};
 use http::HeaderMap;
 use rig_core::completion::{
@@ -43,8 +43,11 @@ pub fn to_enforceable_schema(provider: &ProviderOptions, schema: &Value) -> Opti
 
 /// Finds mistakes such as a line break in the API key before the first investigation does.
 pub fn check_requests_can_be_written(provider: &ProviderOptions) -> Result<(), String> {
-    ModelConversation::new(provider, "", String::new(), &[], None)
-        .and_then(|conversation| conversation.to_http_request())
+    ModelMessageHistory::new(provider, "", &[])
+        .and_then(|mut history| {
+            history.add_user_prompt(String::new(), None);
+            history.to_http_request()
+        })
         .map(|_| ())
         .map_err(|error| format!("Invalid provider options: {error}"))
 }
@@ -58,7 +61,8 @@ enum ProviderFormat {
     OpenAi(OpenAiWire),
 }
 
-pub struct ModelConversation {
+pub struct ModelMessageHistory<'a> {
+    provider: &'a ProviderOptions,
     format: ProviderFormat,
     request: CompletionRequest,
     /// Added to rig's own headers, or replacing them.
@@ -77,47 +81,56 @@ pub struct ModelToolCall {
     pub input: Value,
 }
 
-impl ModelConversation {
-    pub fn new<'a>(
-        provider: &ProviderOptions,
+impl<'a> ModelMessageHistory<'a> {
+    pub fn new<'tool>(
+        provider: &'a ProviderOptions,
         system_prompt: &str,
-        user_prompt: String,
-        tools: impl IntoIterator<Item = &'a InvestigationTool>,
-        enforced_schema: Option<Value>,
+        tools: impl IntoIterator<Item = &'tool InvestigationTool>,
     ) -> Result<Self, String> {
-        let mut request = CompletionRequest::new(Message::user(user_prompt));
+        let mut request = CompletionRequest::new(Message::system(system_prompt));
         for tool in tools {
             request.tools.push(Arc::new(define_tool(tool)?));
         }
-        let system_message = Arc::new(Message::system(system_prompt));
-        request.chat_history.insert(0, system_message);
         let (format, additional_headers) = match provider {
             ProviderOptions::Claude(options) => {
-                claude::set_max_tokens_and_schema(&mut request, options, enforced_schema);
                 let format = ProviderFormat::Claude(claude::build_format(options));
                 (format, HashMap::new())
             }
             ProviderOptions::OpenAi(options) => {
-                openai::set_max_tokens_and_schema(&mut request, options, enforced_schema);
                 let format = ProviderFormat::OpenAi(openai::build_format(options));
                 (format, openai::build_account_headers(options))
             }
             ProviderOptions::OpenAiCompatible(options) => {
-                openai::set_compatible_max_tokens_and_schema(
-                    &mut request,
-                    options,
-                    enforced_schema,
-                );
                 let format = ProviderFormat::OpenAi(openai::build_compatible_format(options));
                 (format, options.headers.clone())
             }
         };
         Ok(Self {
+            provider,
             format,
             request,
             additional_headers,
             unanswered_tool_calls: Vec::new(),
         })
+    }
+
+    /// The schema holds until the next prompt, which can come with a different one.
+    pub fn add_user_prompt(&mut self, user_prompt: String, enforced_schema: Option<Value>) {
+        let request = &mut self.request;
+        request
+            .chat_history
+            .push(Arc::new(Message::user(user_prompt)));
+        match self.provider {
+            ProviderOptions::Claude(options) => {
+                claude::set_max_tokens_and_schema(request, options, enforced_schema);
+            }
+            ProviderOptions::OpenAi(options) => {
+                openai::set_max_tokens_and_schema(request, options, enforced_schema);
+            }
+            ProviderOptions::OpenAiCompatible(options) => {
+                openai::set_compatible_max_tokens_and_schema(request, options, enforced_schema);
+            }
+        }
     }
 
     pub fn to_http_request(&self) -> Result<HttpRequest, String> {
@@ -152,9 +165,12 @@ impl ModelConversation {
                 let texts = reply.choice.iter().filter_map(AssistantContent::as_text);
                 let answer_text: String = texts.collect();
                 // Finds the JSON between other text too, which models write when nothing enforces the schema.
-                json_in_text(&replace_half_characters(&answer_text))
-                    .map(ModelReply::Answer)
-                    .map_err(|error| format!("The model's answer isn't valid JSON: {error}"))
+                let answer = json_in_text(&replace_half_characters(&answer_text))
+                    .map_err(|error| format!("The model's answer isn't valid JSON: {error}"))?;
+                self.request
+                    .chat_history
+                    .extend(reply.message().map(Arc::new));
+                Ok(ModelReply::Answer(answer))
             }
             Some(FinishReason::ToolCalls) if reply.tool_calls().next().is_some() => {
                 self.request
@@ -233,4 +249,82 @@ fn write_http_request(encoded: Encoded) -> Result<HttpRequest, String> {
         headers,
         body: String::from_utf8(body).map_err(|error| error.to_string())?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text_reply(provider: &ProviderOptions, text: &str) -> String {
+        let reply = match provider {
+            ProviderOptions::Claude(_) => json!({
+                "id": "msg_1",
+                "type": "message",
+                "role": "assistant",
+                "model": "model",
+                "content": [{ "type": "text", "text": text }],
+                "stop_reason": "end_turn",
+                "stop_sequence": null,
+                "usage": { "input_tokens": 1, "output_tokens": 1 },
+            }),
+            ProviderOptions::OpenAi(_) => json!({
+                "id": "resp_1",
+                "object": "response",
+                "created_at": 1,
+                "status": "completed",
+                "model": "model",
+                "output": [{
+                    "id": "msg_1",
+                    "type": "message",
+                    "role": "assistant",
+                    "status": "completed",
+                    "content": [{ "type": "output_text", "text": text, "annotations": [] }],
+                }],
+                "usage": { "input_tokens": 1, "output_tokens": 1, "total_tokens": 2 },
+            }),
+            ProviderOptions::OpenAiCompatible(_) => json!({
+                "id": "chat_1",
+                "object": "chat.completion",
+                "created": 1,
+                "model": "model",
+                "choices": [{
+                    "index": 0,
+                    "message": { "role": "assistant", "content": text },
+                    "finish_reason": "stop",
+                }],
+                "usage": { "prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2 },
+            }),
+        };
+        reply.to_string()
+    }
+
+    #[test]
+    fn sends_a_later_question_with_the_history_and_only_its_own_schema() {
+        for provider in [
+            json!({ "provider": "claude", "apiKey": "key" }),
+            json!({ "provider": "openai", "apiKey": "key" }),
+            json!({
+                "provider": "openai-compatible",
+                "baseURL": "https://example.com/v1",
+                "model": "model",
+                "supportsStructuredOutputs": true,
+            }),
+        ] {
+            let provider: ProviderOptions = serde_json::from_value(provider).unwrap();
+            let mut history = ModelMessageHistory::new(&provider, "System", &[]).unwrap();
+            let first_schema = json!({ "type": "object", "description": "First schema" });
+            history.add_user_prompt("First question".to_owned(), Some(first_schema));
+            let reply = text_reply(&provider, r#"{ "text": "First answer" }"#);
+            history.read_reply(&reply).unwrap();
+            let second_schema = json!({ "type": "object", "description": "Second schema" });
+            history.add_user_prompt("Second question".to_owned(), Some(second_schema));
+
+            let body = history.to_http_request().unwrap().body;
+            let first_question = body.find("First question").unwrap();
+            let first_answer = body.find("First answer").unwrap();
+            let second_question = body.find("Second question").unwrap();
+            assert!(first_question < first_answer && first_answer < second_question);
+            assert!(body.contains("Second schema") && !body.contains("First schema"));
+        }
+    }
 }

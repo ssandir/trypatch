@@ -16,6 +16,9 @@ cargo fmt
 - The WebAssembly binding has to enable the `js` feature of `getrandom` 0.2, which flare-redact uses for its placeholders.
 - `providers` is the only module that knows a provider's format. rig writes and reads it, since formats written by hand missed many provider quirks. Nothing outside `providers` uses rig.
 - `conversation::redaction` replaces what flare-redact finds in the prompts and in tool replies. Tool definitions and schemas are sent as they are, because the model has to use their exact names.
+- `expressions` runs the CEL expressions the model writes, so it treats them as hostile: it limits their length, nesting, loop rounds and result. Nothing limits the memory one expression uses while it runs, because the `cel` library can't.
+- `memory` stores its entries as one text, which the library keeps in the consumer's store, or in a map of its own without one. `memory::entries` is the only writer.
+- The language libraries write a value JSON doesn't have, such as a date, as `{ "$trypatch": … }`. `expressions::values` lists them.
 - Consumers' schemas are only shown to the model. Checking a value with them, running tools and creating errors is the language library's work.
 - Options have the names of the JavaScript library's. Error messages don't name options, because each language spells them its own way.
 

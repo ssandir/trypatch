@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+cel = { version = "0.16.1", default-features = false, features = ["chrono", "json", "regex"] }
 chrono = { version = "0.4.46", default-features = false, features = ["alloc", "serde"] }
 data-encoding = "2.11.1"
 # Pinned exactly because a new version can change what counts as a secret.

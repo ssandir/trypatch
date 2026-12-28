@@ -1,7 +1,7 @@
 //! What the language libraries call. Everything goes in and out as JSON text.
 use crate::investigation::investigate;
-use crate::json_text;
 use crate::options::CheckedOptions;
+use crate::shared::json;
 use crate::steps::stepped_investigation::SteppedInvestigation;
 use serde_json::json;
 use std::sync::Arc;
@@ -16,7 +16,7 @@ impl DecoratedFunction {
     }
 
     pub fn start_investigation(&self, failed_call_json: &str) -> Result<Investigation, String> {
-        let failed_call = json_text::parse(failed_call_json)
+        let failed_call = json::parse(failed_call_json)
             .map_err(|error| format!("Invalid failed call: {error}"))?;
         let checked_options = Arc::clone(&self.0);
         Ok(Investigation(SteppedInvestigation::new(|library| {

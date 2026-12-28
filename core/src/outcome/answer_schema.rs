@@ -123,7 +123,7 @@ fn outcome_schema<const COUNT: usize>(
     Value::Object(schema)
 }
 
-fn closed_object_schema<'a>(
+pub fn closed_object_schema<'a>(
     properties: impl IntoIterator<Item = (&'a str, Value)>,
 ) -> Map<String, Value> {
     let properties: Map<String, Value> = properties
@@ -139,7 +139,7 @@ fn closed_object_schema<'a>(
     ])
 }
 
-fn text_schema(description: &str) -> Value {
+pub fn text_schema(description: &str) -> Value {
     json!({ "type": "string", "description": description })
 }
 

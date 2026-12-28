@@ -1,5 +1,7 @@
+use crate::expressions::CallData;
 use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
 use serde::Deserialize;
+use serde_json::Value;
 
 pub const DEFAULT_SYSTEM_PROMPT: &str = "\
 A function call in application code threw an error, and you stand in for that call. \
@@ -27,6 +29,15 @@ pub struct FailedCall {
     source_code: Option<String>,
     arguments: String,
     error: String,
+    /// The same arguments and error for the expressions memory uses, needed only when memory is on.
+    data: Option<FailedCallData>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FailedCallData {
+    error: Value,
+    args: Value,
 }
 
 impl FailedCall {
@@ -34,6 +45,21 @@ impl FailedCall {
         let duration = TimeDelta::try_milliseconds(self.duration_ms as i64);
         let failed_at = duration.and_then(|duration| self.started_at.checked_add_signed(duration));
         failed_at.unwrap_or(self.started_at)
+    }
+
+    /// Takes the data out instead of copying it, so it works only once.
+    pub fn take_data(&mut self) -> Result<CallData, String> {
+        let FailedCallData { error, args } = self
+            .data
+            .take()
+            .ok_or("The language library sent no data of the failed call, which memory needs")?;
+        Ok(CallData {
+            function_name: self.function_name.clone(),
+            error,
+            args,
+            started_at: self.started_at,
+            duration_ms: self.duration_ms,
+        })
     }
 
     pub fn into_user_prompt(self) -> String {
@@ -74,7 +100,7 @@ impl FailedCall {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::{Value, json};
+    use serde_json::json;
 
     fn user_prompt(changed: Value) -> String {
         let mut failed_call = json!({

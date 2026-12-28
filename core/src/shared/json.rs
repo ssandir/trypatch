@@ -1,6 +1,7 @@
-//! Reads JSON written by JavaScript, Python and models. Their strings can hold half of an emoji, which Rust's can't.
+//! Evens out how JavaScript, Python and models write JSON. Their strings can hold half of an emoji, which Rust's can't.
 use regex::{Captures, Regex};
 use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::sync::LazyLock;
 
@@ -28,6 +29,30 @@ static ESCAPES: LazyLock<Regex> = LazyLock::new(|| {
     )
     .unwrap()
 });
+
+/// A model can write 5 as `5.0`, which JavaScript reads as 5 but Python as a different type.
+pub fn write_whole_numbers_as_integers(value: Value) -> Value {
+    match value {
+        Value::Number(number) => match number.as_f64() {
+            Some(float) if number.is_f64() && is_exact_whole_number(float) => json!(float as i64),
+            _ => Value::Number(number),
+        },
+        Value::Array(items) => items
+            .into_iter()
+            .map(write_whole_numbers_as_integers)
+            .collect(),
+        Value::Object(entries) => entries
+            .into_iter()
+            .map(|(key, entry)| (key, write_whole_numbers_as_integers(entry)))
+            .collect(),
+        other => other,
+    }
+}
+
+fn is_exact_whole_number(float: f64) -> bool {
+    const LARGEST_EXACT_INTEGER: f64 = 9_007_199_254_740_991.0;
+    float.fract() == 0.0 && float.abs() <= LARGEST_EXACT_INTEGER
+}
 
 #[cfg(test)]
 mod tests {

@@ -1,9 +1,9 @@
 //! A decorated function's options, named as in the JavaScript library.
 use crate::conversation::built_in_tools::BUILT_IN_TOOL_PREFIX;
 use crate::conversation::redaction::check_redact_options;
-use crate::json_text;
 use crate::outcome::answer_schema::build_answer_schema;
 use crate::providers::{check_requests_can_be_written, is_allowed_in_tool_name};
+use crate::shared::json;
 use serde::de::Error;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
@@ -30,6 +30,8 @@ pub struct Options {
     pub mcp_servers: Vec<McpServer>,
     #[serde(default)]
     pub result_tools: Vec<ResultTool>,
+    /// `None` when the consumer didn't turn memory on.
+    pub memory: Option<MemoryOptions>,
 }
 
 #[derive(Deserialize)]
@@ -191,6 +193,28 @@ pub struct ResultTool {
     pub parameters: Option<Value>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct MemoryOptions {
+    /// Keeps functions apart in a shared store. The language library requires it with a store.
+    pub namespace: Option<String>,
+    /// How many investigations have to agree on an entry, the first one included, before calls reuse it unchecked.
+    pub confirmations_required: u32,
+    /// How often the model may fix expressions that fail their check.
+    pub expression_retries: u32,
+}
+
+impl Default for MemoryOptions {
+    fn default() -> Self {
+        Self {
+            namespace: None,
+            // With fewer, one or two wrong investigations could decide every later call.
+            confirmations_required: 3,
+            expression_retries: 1,
+        }
+    }
+}
+
 /// Options that passed every check, and the schema they give the model's answer.
 pub struct CheckedOptions {
     pub options: Options,
@@ -200,7 +224,7 @@ pub struct CheckedOptions {
 impl CheckedOptions {
     pub fn parse(options_json: &str) -> Result<Self, String> {
         let options: Options =
-            json_text::parse(options_json).map_err(|error| format!("Invalid options: {error}"))?;
+            json::parse(options_json).map_err(|error| format!("Invalid options: {error}"))?;
         let custom_error_names = options.custom_errors.iter().map(|error| &error.name);
         reject_empty_or_repeated_names("custom error", custom_error_names)?;
         let investigation_tool_names = options.investigation_tools.iter().map(|tool| &tool.name);
@@ -215,6 +239,11 @@ impl CheckedOptions {
             let pattern_ids = redact_options.patterns.iter().map(|pattern| &pattern.id);
             reject_empty_or_repeated_names("redaction pattern", pattern_ids)?;
             check_redact_options(redact_options)?;
+        }
+        if let Some(memory_options) = &options.memory
+            && memory_options.confirmations_required == 0
+        {
+            return Err("Memory needs at least one confirmation".to_owned());
         }
         check_requests_can_be_written(&options.investigation_provider)?;
         Ok(Self {
@@ -334,6 +363,10 @@ mod tests {
             (
                 json!({ "redactConfig": { "patterns": [{ "id": "order_id", "pattern": "[" }] } }),
                 "Invalid redaction pattern: flare-redact: detector \"order_id\": unterminated character class",
+            ),
+            (
+                json!({ "memory": { "confirmationsRequired": 0 } }),
+                "Memory needs at least one confirmation",
             ),
             (
                 json!({ "resultSchema": { "type": "array", "items": { "$ref": "#" } } }),

@@ -1,8 +1,12 @@
 //! The tools trypatch itself offers to the model, the same in every language.
 mod encoding;
+mod test_cel_expression;
+
+pub use test_cel_expression::{TEST_CEL_EXPRESSION, build_test_cel_expression_tool};
 
 use super::redaction::ConversationRedactor;
 use super::tools::{OfferedTool, ToolRunner};
+use crate::expressions::CallVariables;
 use crate::options::InvestigationTool;
 use crate::steps::ToolReply;
 use crate::steps::stepped_investigation::LanguageLibrary;
@@ -12,27 +16,29 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::time::Duration;
+use test_cel_expression::test_cel_expression;
 
 /// The consumer's own tools can't have it, because the language library finds a tool by its name.
 pub const BUILT_IN_TOOL_PREFIX: &str = "trypatch_builtin_";
 
+pub const WAIT: &str = "wait";
 /// The caller of the failed function waits along with the model.
 const LONGEST_WAIT_MILLISECONDS: u64 = 10 * 60 * 1000;
 
 /// A built-in tool that needs nothing from the language library except waiting.
-#[derive(Clone, Copy)]
 pub enum CoreTool {
     Wait,
     Decode,
     Encode,
+    TestCelExpression(CallVariables),
 }
 
-pub fn offer_built_in_tools() -> Vec<OfferedTool> {
-    let read_call_context = format!("{BUILT_IN_TOOL_PREFIX}read_call_context");
+pub fn list_built_in_tools() -> Vec<OfferedTool> {
+    let read_call_context = built_in_tool_name("read_call_context");
     vec![
         OfferedTool {
             definition: define_built_in_tool(
-                "wait",
+                WAIT,
                 "Wait for the given number of milliseconds before continuing, e.g. to let a rate limit reset or a \
                 transient failure clear before checking again.",
                 json!({
@@ -97,6 +103,11 @@ pub fn offer_built_in_tools() -> Vec<OfferedTool> {
     ]
 }
 
+/// As the model sees it.
+pub fn built_in_tool_name(unprefixed_name: &str) -> String {
+    format!("{BUILT_IN_TOOL_PREFIX}{unprefixed_name}")
+}
+
 fn define_built_in_tool(
     unprefixed_name: &str,
     description: &str,
@@ -104,7 +115,7 @@ fn define_built_in_tool(
     required: &[&str],
 ) -> InvestigationTool {
     InvestigationTool {
-        name: format!("{BUILT_IN_TOOL_PREFIX}{unprefixed_name}"),
+        name: built_in_tool_name(unprefixed_name),
         description: description.to_owned(),
         parameters: Some(json!({
             "type": "object",
@@ -117,7 +128,7 @@ fn define_built_in_tool(
 
 impl CoreTool {
     pub async fn run(
-        self,
+        &self,
         library: &LanguageLibrary,
         input: Value,
         call_failed_at: DateTime<Utc>,
@@ -127,6 +138,9 @@ impl CoreTool {
             Self::Wait => return wait(library, input).await,
             Self::Decode => parse_input(input).and_then(|input| decode(input, call_failed_at)),
             Self::Encode => parse_input(input).and_then(|input| encode(input, redactor)),
+            Self::TestCelExpression(call_variables) => {
+                parse_input(input).and_then(|input| test_cel_expression(input, call_variables))
+            }
         };
         Ok(output.map_or_else(ToolReply::Error, ToolReply::Output))
     }

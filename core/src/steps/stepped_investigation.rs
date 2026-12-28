@@ -1,7 +1,7 @@
 //! An investigation is ordinary async code that each step suspends until the library passes the reply in.
-use crate::json_text;
 use crate::outcome::{Outcome, OutcomeSource};
-use crate::steps::{HttpReply, HttpRequest, McpTool, Step, ToolCall, ToolReply};
+use crate::shared::json;
+use crate::steps::{HttpReply, HttpRequest, LogLevel, McpTool, Step, ToolCall, ToolReply};
 use serde::de::DeserializeOwned;
 use std::collections::HashMap;
 use std::future::poll_fn;
@@ -32,12 +32,30 @@ impl LanguageLibrary {
         self.ask_for(Step::Wait { milliseconds }).await
     }
 
+    pub async fn log_warning(&self, message: String) -> Result<(), String> {
+        let level = LogLevel::Warn;
+        self.ask_for(Step::Log { level, message }).await
+    }
+
     pub async fn connect_mcp_servers(&self) -> Result<HashMap<String, Vec<McpTool>>, String> {
         self.ask_for(Step::ConnectMcpServers).await
     }
 
     pub async fn run_tools(&self, calls: Vec<ToolCall>) -> Result<Vec<ToolReply>, String> {
         self.ask_for(Step::RunTools { calls }).await
+    }
+
+    pub async fn read_memory(&self, key: String) -> Result<Option<String>, String> {
+        self.ask_for(Step::ReadMemory { key }).await
+    }
+
+    pub async fn write_memory(&self, key: String, value: String) -> Result<(), String> {
+        self.ask_for(Step::WriteMemory { key, value }).await
+    }
+
+    /// What's wrong with the outcome's payload, or `None` when it fits the consumer's schemas.
+    pub async fn check_outcome(&self, outcome: Outcome) -> Result<Option<String>, String> {
+        self.ask_for(Step::CheckOutcome { outcome }).await
     }
 
     pub async fn apply_outcome(
@@ -51,7 +69,7 @@ impl LanguageLibrary {
     async fn ask_for<Reply: DeserializeOwned>(&self, step: Step) -> Result<Reply, String> {
         self.lock_step_and_reply().step = Some(step);
         let reply_json = poll_fn(|_| self.poll_reply_json()).await;
-        json_text::parse(&reply_json)
+        json::parse(&reply_json)
             .map_err(|error| format!("The language library sent an invalid reply: {error}"))
     }
 

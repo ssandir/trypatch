@@ -2,17 +2,35 @@
 #![allow(clippy::unwrap_used)]
 use regex::Regex;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::fs::read_to_string;
 use trypatch_core::api::DecoratedFunction;
 
-/// What the core can't do yet.
-const TOPICS_NOT_BUILT_YET: [&str; 1] = ["memory"];
+/// What the core can't do yet: reuse, confirm and adjust entries. Remove a case once it passes.
+const CASES_NOT_BUILT_YET: [&str; 14] = [
+    "learns an outcome, confirms it, then reuses it without the provider",
+    "asks again when the matcher doesn't accept the call",
+    "adjusts a matcher that accepts another failure, then learns that one too",
+    "adjusts a builder that gives the wrong outcome",
+    "runs a builder's tool step when it reuses the entry",
+    "runs a built-in tool as a builder's step",
+    "investigates again when a builder's tool step names an unknown tool",
+    "investigates again when the builder fails for a later call",
+    "investigates again when the built result doesn't fit the schema",
+    "stops reusing an entry whose result tool fails",
+    "doesn't reuse an entry whose result tool failed for the call that taught it",
+    "reuses a custom error",
+    "reads JSON text in the error with parseJson",
+    "restores redacted values in what it remembers",
+];
 const PROVIDERS: [&str; 3] = ["claude", "openai", "openai-compatible"];
 const TOPICS: [&str; 5] = ["memory", "outcomes", "providerErrors", "redaction", "tools"];
 
+/// `$ORDER` in the cases is how an expression reads the argument.
 fn read_spec(path: &str) -> Value {
     let spec = concat!(env!("CARGO_MANIFEST_DIR"), "/../spec");
-    serde_json::from_str(&read_to_string(format!("{spec}/{path}.json")).unwrap()).unwrap()
+    let text = read_to_string(format!("{spec}/{path}.json")).unwrap();
+    serde_json::from_str(&text.replace("$ORDER", "args[0]")).unwrap()
 }
 
 fn items(value: &Value) -> &[Value] {
@@ -141,6 +159,7 @@ struct SimulatedLibrary<'a> {
     sent_bodies: Vec<String>,
     tool_runs: Vec<Value>,
     sent_schema: Value,
+    stored_memory: HashMap<String, String>,
 }
 
 impl SimulatedLibrary<'_> {
@@ -160,7 +179,13 @@ impl SimulatedLibrary<'_> {
         }
         let behavior = self.case["options"].get("investigationBehavior");
         let redact_config = self.case["options"].get("redactConfig");
+        let memory = self.case["options"].get("memory").map(|options| {
+            let mut options = options.clone();
+            options["namespace"] = json!("getQuote");
+            options
+        });
         json!({
+            "memory": memory,
             "investigationProvider": provider_options,
             "investigationBehavior": behavior.unwrap_or(&json!({})),
             "redactConfig": redact_config.unwrap_or(&json!({})),
@@ -181,6 +206,7 @@ impl SimulatedLibrary<'_> {
             "durationMs": 12,
             "arguments": call["order"].to_string(),
             "error": call["error"].to_string(),
+            "data": { "error": call["error"], "args": [call["order"]] },
         });
         let mut investigation = function
             .start_investigation(&failed_call.to_string())
@@ -198,7 +224,17 @@ impl SimulatedLibrary<'_> {
                     self.sent_schema = self.find_schema(&body).clone();
                     self.reply_as_provider()
                 }
-                "wait" => Value::Null,
+                "wait" | "log" => Value::Null,
+                "readMemory" => json!(self.stored_memory.get(step["key"].as_str().unwrap())),
+                "writeMemory" => {
+                    let text = |name: &str| step[name].as_str().unwrap().to_owned();
+                    self.stored_memory.insert(text("key"), text("value"));
+                    Value::Null
+                }
+                "checkOutcome" => {
+                    let fits = self.payload_fits(&step["outcome"]);
+                    json!((!fits).then_some("The payload doesn't fit"))
+                }
                 "runTools" => items(&step["calls"])
                     .iter()
                     .map(|call| self.run_investigation_tool(call))
@@ -246,6 +282,27 @@ impl SimulatedLibrary<'_> {
         json!({ "response": { "status": 200, "headers": [], "body": body.to_string() } })
     }
 
+    fn payload_fits(&self, outcome: &Value) -> bool {
+        let decorated_function = self.decorated_function;
+        let (schema, payload) = match outcome["type"].as_str().unwrap() {
+            "result" => (&decorated_function["resultSchema"], &outcome["result"]),
+            "resultTool" => {
+                let tool = find_named(&decorated_function["resultTools"], &outcome["toolName"]);
+                (&tool["parameters"], &outcome["input"])
+            }
+            "error" => {
+                let custom_error =
+                    find_named(&decorated_function["customErrors"], &outcome["error"]);
+                (
+                    &custom_error["errorParameterSchema"],
+                    &outcome["errorSchema"],
+                )
+            }
+            _ => return true,
+        };
+        fits(schema, payload)
+    }
+
     fn apply_outcome(&mut self, outcome: &Value, source: &Value) -> Value {
         let result = match outcome["type"].as_str().unwrap() {
             "result" => {
@@ -274,7 +331,7 @@ impl SimulatedLibrary<'_> {
         };
         let payload_fits = result != Err(json!({}));
         assert_eq!(
-            jsonschema::is_valid(&self.sent_schema, &json!({ "outcome": outcome })),
+            jsonschema::is_valid(&self.sent_schema["properties"]["outcome"], outcome),
             payload_fits,
             "the schema sent to the provider disagrees with the consumer's schemas about {outcome}"
         );
@@ -348,6 +405,21 @@ fn with_listed_properties(error: &Value, listed: &Value) -> Value {
     Value::Object(properties.collect())
 }
 
+/// What a case says about the store, without the parts that differ by language.
+fn describe_stored_memory(stored_memory: &HashMap<String, String>) -> Value {
+    let stored = stored_memory.values().next();
+    let stored: Value = stored.map_or(json!({}), |text| serde_json::from_str(text).unwrap());
+    let entries = items(&stored["entries"]).iter().map(|entry| {
+        json!({
+            "matcher": entry["matcher"],
+            "builder": entry["builder"],
+            "confirmations": entry["confirmations"],
+            "nonMatchingCalls": items(&entry["nonMatchingCalls"]).len(),
+        })
+    });
+    json!({ "entries": entries.collect::<Vec<_>>(), "failedEntries": [] })
+}
+
 fn run(provider: &str, decorated_function: &Value, case: &Value) -> Value {
     let mut library = SimulatedLibrary {
         provider,
@@ -356,6 +428,7 @@ fn run(provider: &str, decorated_function: &Value, case: &Value) -> Value {
         sent_bodies: Vec::new(),
         tool_runs: Vec::new(),
         sent_schema: Value::Null,
+        stored_memory: HashMap::new(),
     };
     let mut call_ends = Vec::new();
     for call in items(&case["calls"]) {
@@ -374,7 +447,9 @@ fn run(provider: &str, decorated_function: &Value, case: &Value) -> Value {
         library.sent_bodies.iter().any(|body| body.contains(text))
     };
     let never_sent = items(&case["expected"]["neverSentToProvider"]).iter();
+    let memory = case["options"].get("memory");
     json!({
+        "memory": memory.map(|_| describe_stored_memory(&library.stored_memory)),
         "callEnds": call_ends,
         "providerRequests": library.sent_bodies.len(),
         "sentAlthoughForbidden": never_sent.filter(was_sent).collect::<Vec<_>>(),
@@ -387,13 +462,11 @@ fn behaves_as_the_shared_cases_describe() {
     let decorated_function = read_spec("decoratedFunction");
     let mut differences = Vec::new();
     for topic in TOPICS {
-        if TOPICS_NOT_BUILT_YET.contains(&topic) {
-            continue;
-        }
         for case in items(&read_spec(&format!("cases/{topic}"))) {
             let name = case["name"].as_str().unwrap();
             let calls = items(&case["calls"]).iter();
             let expected = json!({
+                "memory": case["expected"].get("memory"),
                 "callEnds": calls.map(|call| &call["expected"]).collect::<Vec<_>>(),
                 "providerRequests": case["expected"]["providerRequests"],
                 "sentAlthoughForbidden": [],
@@ -401,7 +474,11 @@ fn behaves_as_the_shared_cases_describe() {
             });
             for provider in PROVIDERS {
                 let actual = run(provider, &decorated_function, case);
-                if actual != expected {
+                if CASES_NOT_BUILT_YET.contains(&name) {
+                    if actual == expected {
+                        differences.push(format!("{name}, with {provider}: passes by now"));
+                    }
+                } else if actual != expected {
                     differences.push(format!(
                         "{name}, with {provider}\n  expected {expected}\n  actual   {actual}"
                     ));

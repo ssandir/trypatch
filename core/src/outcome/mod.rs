@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
     clippy::enum_variant_names,
     reason = "consumers know the outcome by this name"
 )]
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -53,19 +53,39 @@ pub enum OutcomeSource {
     Investigation,
 }
 
-/// Fails for an outcome the options don't offer, which a model can still answer when nothing enforces the schema.
-pub fn parse_offered_outcome(answer: Value, options: &Options) -> Result<Outcome, String> {
+/// Reads the answer `{ "outcome": … }`.
+pub fn parse_answer(answer: Value, options: &Options) -> Result<Outcome, String> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Answer {
-        outcome: Outcome,
+        outcome: Value,
     }
     let Answer { outcome } = serde_json::from_value(answer)
+        .map_err(|error| format!("Invalid investigation outcome: {error}"))?;
+    parse_offered_outcome(outcome, options)
+}
+
+/// Fails for an outcome the options don't offer, which a model can still answer when nothing enforces the schema.
+pub fn parse_offered_outcome(outcome: Value, options: &Options) -> Result<Outcome, String> {
+    let outcome = serde_json::from_value(outcome)
         .map_err(|error| format!("Invalid investigation outcome: {error}"))?;
     if is_offered(&outcome, options) {
         Ok(outcome)
     } else {
         Err("Invalid investigation outcome: the options don't offer it".to_owned())
+    }
+}
+
+impl Outcome {
+    pub fn explanation(&self) -> &str {
+        match self {
+            Self::Error { explanation, .. }
+            | Self::ResultTool { explanation, .. }
+            | Self::Result { explanation, .. }
+            | Self::CannotDetermine { explanation, .. }
+            | Self::Uncertain { explanation, .. }
+            | Self::NoApplicableOutcome { explanation, .. } => explanation,
+        }
     }
 }
 

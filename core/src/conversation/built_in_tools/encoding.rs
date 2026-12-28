@@ -1,6 +1,6 @@
 //! What the `decode` and `encode` tools do.
 use crate::conversation::redaction::ConversationRedactor;
-use crate::json_text;
+use crate::shared::json;
 use chrono::{DateTime, SecondsFormat, Utc};
 use data_encoding::{BASE64, BASE64_NOPAD, BASE64URL_NOPAD, HEXLOWER, HEXLOWER_PERMISSIVE};
 use serde::Deserialize;
@@ -107,7 +107,7 @@ fn decode_jwt_part(part: &str) -> Result<Value, String> {
         .decode(unpadded)
         .map_err(|error| describe_error(error.to_string()))?;
     let json = String::from_utf8(json).map_err(|error| describe_error(error.to_string()))?;
-    json_text::parse(&json).map_err(|error| describe_error(error.to_string()))
+    json::parse(&json).map_err(|error| describe_error(error.to_string()))
 }
 
 fn format_time(time: DateTime<Utc>) -> String {

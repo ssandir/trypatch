@@ -17,6 +17,7 @@ fn start_investigation(changed_options: Value) -> Investigation {
         "durationMs": 12,
         "arguments": "[]",
         "error": "Error: 429",
+        "data": { "error": { "status": 429 }, "args": [{ "qty": 3, "email": "joe@example.com" }] },
     });
     let function = DecoratedFunction::new(&options.to_string()).unwrap();
     function
@@ -266,7 +267,7 @@ fn offers_the_allowed_tools_of_connected_mcp_servers_and_runs_them() {
         "investigationTools": [{ "name": "query", "description": "Queries." }],
         "investigationBehavior": { "allowSafeToolbox": false },
         "mcpServers": [
-            { "name": "orders", "allowedTools": ["query"] },
+            { "name": "orders", "allowedTools": ["query", "qurey", "cancel"] },
             { "name": "logs" },
             { "name": "unreachable" },
         ],
@@ -278,7 +279,13 @@ fn offers_the_allowed_tools_of_connected_mcp_servers_and_runs_them() {
         "logs": mcp_tools(&["query", "errors.count"]),
         "orders": mcp_tools(&["query", "delete"]),
     });
-    let request = next_step(&mut investigation, Some(tools_by_server));
+    let step = next_step(&mut investigation, Some(tools_by_server));
+    let warning = "The MCP server orders doesn't have these allowed tools: qurey, cancel";
+    assert_eq!(
+        step,
+        json!({ "type": "log", "level": "warn", "message": warning })
+    );
+    let request = next_step(&mut investigation, Some(Value::Null));
     let body = sent_body(&request);
     let tools = body["tools"].as_array().unwrap().iter();
     let tool_names: Vec<_> = tools.map(|tool| &tool["name"]).collect();
@@ -426,4 +433,138 @@ fn hides_encoded_text_from_the_model_only_when_it_has_a_redacted_value() {
         step["calls"][0]["input"]["authorization"],
         "Basic dXNlcjpwcmljZQ=="
     );
+}
+
+#[test]
+fn offers_and_runs_the_expression_test_tool_when_memory_is_on() {
+    let without_memory = json!({ "investigationBehavior": { "allowSafeToolbox": false } });
+    let request = next_step(&mut start_investigation(without_memory), None);
+    assert_eq!(sent_body(&request).get("tools"), None);
+
+    let mut investigation = start_investigation(json!({
+        "investigationBehavior": { "allowSafeToolbox": false },
+        "memory": {},
+    }));
+    let request = next_step(&mut investigation, None);
+    let tools = &sent_body(&request)["tools"];
+    assert_eq!(tools.as_array().unwrap().len(), 1);
+    assert_eq!(tools[0]["name"], "trypatch_builtin_test_cel_expression");
+
+    let builder = |expression: &str, sample_step_results: &str| json!({ "kind": "builder", "expression": expression, "sampleStepResults": sample_step_results });
+    let inputs = [
+        json!({ "kind": "matcher", "expression": "error.status == 429" }),
+        builder(
+            "{'price': args[0].qty * steps.found.price}",
+            r#"{ "found": { "price": 2.5 } }"#,
+        ),
+        builder("args[0].email", "{}"),
+        builder("1", "[]"),
+        builder("args[0].nope", "{}"),
+        builder(
+            "'a'.replace('a', 'aaaaaaaaaaaaaaaaaaaaaaaaa').replace('a', 'aaaaaaaaaaaaaaaaaaaaaaaaa').replace('a', 'aaaaaaaaaaaaaaaaaaaaaaaaa')",
+            "{}",
+        ),
+    ];
+    let calls_tools = inputs.iter().enumerate().map(|(index, input)| {
+        let name = "trypatch_builtin_test_cel_expression";
+        json!({ "type": "tool_use", "id": format!("call_{index}"), "name": name, "input": input })
+    });
+    let calls_tools = reply_with(calls_tools.collect(), "tool_use");
+    let request = next_step(&mut investigation, Some(calls_tools));
+    let body = sent_body(&request);
+    let shown = |index: usize| {
+        let result = &body["messages"][2]["content"][index];
+        (
+            result["content"][0]["text"].as_str().unwrap(),
+            result["is_error"] == true,
+        )
+    };
+    assert_eq!(shown(0), ("true", false));
+    assert_eq!(shown(1), (r#"{"price":7.5}"#, false));
+    assert!(shown(2).0.starts_with("[FR_EMAIL_"), "{:?}", shown(2));
+    let (message, is_error) = shown(3);
+    assert!(message.starts_with("sampleStepResults must be a JSON object") && is_error);
+    assert_eq!(shown(4), ("CEL evaluation failed: No such key: nope", true));
+    let too_long = "The expression works, but its result is too long to show: 15627 bytes";
+    assert_eq!(shown(5), (too_long, false));
+}
+
+fn learning_reply(result: Value, matcher: &str) -> Value {
+    let answer = json!({
+        "outcome": { "type": "result", "explanation": "because", "result": result },
+        "memory": {
+            "matcher": matcher,
+            "builder": { "steps": [], "outcomeExpression": "{'type': 'result', 'result': args[0].qty + 1.0}" },
+        },
+    });
+    claude_reply(&answer.to_string(), "end_turn")
+}
+
+#[test]
+fn stores_what_the_model_learned_before_it_applies_the_outcome() {
+    let memory = json!({ "memory": { "namespace": "prices" } });
+    let mut investigation = start_investigation(memory);
+    next_step(&mut investigation, None);
+    let step = next_step(
+        &mut investigation,
+        Some(learning_reply(json!(4), "error.status == 429")),
+    );
+    assert_eq!(step["type"], "checkOutcome");
+    assert_eq!(step["outcome"]["result"], 4);
+    let key = "trypatch:memory:prices";
+    let step = next_step(&mut investigation, Some(Value::Null));
+    assert_eq!(step, json!({ "type": "readMemory", "key": key }));
+
+    let from_another_version = json!(r#"{ "version": 1, "entries": {} }"#);
+    let step = next_step(&mut investigation, Some(from_another_version));
+    assert_eq!(
+        step["message"],
+        "Ignoring unreadable memory stored under trypatch:memory:prices, which the next change overwrites: it has \
+        version 1, not 5"
+    );
+    let step = next_step(&mut investigation, Some(Value::Null));
+    assert_eq!(step["type"], "writeMemory");
+    assert_eq!(step["key"], key);
+    let stored: Value = serde_json::from_str(step["value"].as_str().unwrap()).unwrap();
+    let entry = &stored["entries"][0];
+    assert_eq!(entry["explanation"], "because");
+    assert_eq!(entry["rememberedAt"], "2026-12-24T10:00:00.012Z");
+    assert_eq!(
+        entry["firstCall"],
+        json!({
+            "functionName": "getQuote",
+            "error": { "status": 429 },
+            "args": [{ "qty": 3, "email": "joe@example.com" }],
+            "startedAt": "2026-12-24T10:00:00Z",
+            "durationMs": 12.0,
+        })
+    );
+
+    let step = next_step(&mut investigation, Some(Value::Null));
+    assert_eq!(step["type"], "applyOutcome");
+    assert_eq!(step["source"], "investigation");
+}
+
+#[test]
+fn applies_but_doesnt_store_an_outcome_later_calls_shouldnt_get() {
+    let mut doesnt_fit = start_investigation(json!({ "memory": {} }));
+    next_step(&mut doesnt_fit, None);
+    let learned = learning_reply(json!("four"), "error.status == 429");
+    next_step(&mut doesnt_fit, Some(learned));
+    let step = next_step(&mut doesnt_fit, Some(json!("The result isn't a number")));
+    assert_eq!(step["type"], "applyOutcome");
+
+    let no_retries = json!({ "memory": { "expressionRetries": 0 } });
+    let mut fails_its_check = start_investigation(no_retries);
+    next_step(&mut fails_its_check, None);
+    let learned = learning_reply(json!(5), "error.status == 429");
+    next_step(&mut fails_its_check, Some(learned));
+    let step = next_step(&mut fails_its_check, Some(Value::Null));
+    assert_eq!(
+        step["message"],
+        "Memory expressions still fail their check, so this failure isn't remembered: The builder doesn't reproduce \
+        your outcome for the current call; it returned {\"result\":4,\"type\":\"result\"}"
+    );
+    let step = next_step(&mut fails_its_check, Some(Value::Null));
+    assert_eq!(step["type"], "applyOutcome");
 }
