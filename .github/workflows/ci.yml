@@ -66,6 +66,36 @@ jobs:
           # The tests with broken input otherwise search for only a tenth of a second each.
           ARBTEST_BUDGET_MS: 30000
 
+  python:
+    name: Python
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: python
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Installs the version in rust-toolchain.toml.
+      - run: rustup toolchain install
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.14.0
+      # Compiles the core too.
+      - run: uv sync --locked
+      - run: uv run ruff format --check
+      - run: uv run ruff check
+      - run: uv run mypy
+      # mypy trusts _core.pyi, so this compares it with the compiled core.
+      - run: uv run stubtest trypatch._core
+      - run: cargo fmt --package trypatch-python-binding --check
+      - run: uv run cargo clippy --locked --package trypatch-python-binding -- -D warnings
+      # The oldest supported Python, from .python-version, and the newest one with the same build.
+      - run: uv run pytest
+      - run: uv run --locked --isolated --python 3.15 pytest
+
   test:
     name: Test (Node ${{ matrix.node }}${{ matrix.zod && format(', zod {0}', matrix.zod) || '' }})
     if: ${{ !github.event.pull_request.draft }}

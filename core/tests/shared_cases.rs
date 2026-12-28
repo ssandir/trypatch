@@ -1,5 +1,5 @@
 //! Runs the cases in `../spec` with a simulated language library that also plays the provider.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::panic, clippy::unwrap_used)]
 use arbtest::arbitrary::{Result as ArbitraryResult, Unstructured};
 use arbtest::arbtest;
 use regex::Regex;

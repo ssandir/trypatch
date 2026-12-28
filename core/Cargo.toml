@@ -24,11 +24,5 @@ unbinder = "0.2.0"
 arbtest = "0.3.2"
 jsonschema = { version = "0.67.0", default-features = false }
 
-[lints.rust]
-unsafe_code = "forbid"
-
-# A panic would stop the consumer's program instead of giving back their original error.
-[lints.clippy]
-expect_used = "deny"
-panic = "deny"
-unwrap_used = "deny"
+[lints]
+workspace = true

@@ -35,6 +35,15 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
+Changes in `python/` need Rust and [uv](https://docs.astral.sh/uv/). Run these in `python/`:
+
+```bash
+uv run ruff format --check
+uv run ruff check
+uv run mypy
+uv run pytest
+```
+
 [js/AGENTS.md](js/AGENTS.md) describes how the library is put together and the conventions the code follows.
 
 ## End-to-end tests

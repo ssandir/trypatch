@@ -1,0 +1,13 @@
+# One Cargo.lock for all of them, so each language ships the versions the core is tested with.
+[workspace]
+members = ["core", "python/binding"]
+resolver = "3"
+
+# A panic would stop the consumer's program instead of giving back their original error.
+[workspace.lints.clippy]
+expect_used = "deny"
+panic = "deny"
+unwrap_used = "deny"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"

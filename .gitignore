@@ -10,6 +10,12 @@ target/
 docs-md/
 *.tsbuildinfo
 
+# Python
+__pycache__/
+# The compiled core, which `uv run` puts next to the Python code
+*.so
+*.pyd
+
 # Testing
 coverage/
 .nyc_output/

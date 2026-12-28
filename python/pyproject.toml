@@ -1,0 +1,45 @@
+[project]
+name = "trypatch"
+version = "0.0.0"
+description = "Recovers failed function calls at runtime"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+dependencies = []
+
+[dependency-groups]
+dev = ["mypy>=2.5", "pytest>=9.2", "ruff>=0.17.8"]
+
+[build-system]
+requires = ["maturin>=1.17,<2"]
+build-backend = "maturin"
+
+[tool.maturin]
+manifest-path = "binding/Cargo.toml"
+module-name = "trypatch._core"
+python-source = "src"
+editable-profile = "dev"
+
+[tool.uv]
+# `uv run` compiles the core again when one of these changed.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "binding/Cargo.toml" },
+    { file = "binding/src/**/*.rs" },
+    { file = "../Cargo.lock" },
+    { file = "../Cargo.toml" },
+    { file = "../core/Cargo.toml" },
+    { file = "../core/src/**/*.rs" },
+]
+
+[tool.mypy]
+strict = true
+files = ["src", "tests"]
+
+[tool.pytest]
+strict = true
+testpaths = ["tests"]
+addopts = ["--import-mode=importlib"]
+filterwarnings = ["error"]
+
+[tool.ruff]
+line-length = 120

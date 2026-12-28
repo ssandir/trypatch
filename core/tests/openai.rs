@@ -1,4 +1,5 @@
 //! What a language library gets from the core for a function that uses OpenAI or a compatible service.
+#![allow(clippy::unwrap_used)]
 use serde_json::{Value, json};
 use trypatch_core::api::{DecoratedFunction, Investigation};
 

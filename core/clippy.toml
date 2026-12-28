@@ -1,3 +1,4 @@
+# Clippy takes helper functions in a workspace member's `tests/` for production code, so those files allow these again.
 allow-expect-in-tests = true
 allow-panic-in-tests = true
 allow-unwrap-in-tests = true
