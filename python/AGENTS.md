@@ -1,6 +1,6 @@
 # trypatch for Python
 
-The Python library, for Python 3.12 and later. It will carry out the steps that [`core/`](../core/AGENTS.md) decides on.
+The Python library, for Python 3.12 and later. It carries out the steps that [`core/`](../core/AGENTS.md) decides on.
 
 ```bash
 cd python
@@ -16,7 +16,12 @@ uv run ruff format
 - `uv run` compiles the core again when its code or the binding's changed (`cache-keys` in `pyproject.toml`).
 - `src/trypatch/_core.pyi` tells type checkers what is in `trypatch._core`. It's written by hand, so compare it with the compiled module after a change: `uv run stubtest trypatch._core`.
 - `src/trypatch/failed_call/` turns a failed call into what the core shows the model. An application's object shows its stored public attributes, because its properties and its own `__repr__` could query a database. The rest is printed by `reprlib`, which can still run a `__repr__` inside a few types, such as a named tuple or `orders.values()`; that's accepted to keep the code small. The response of a known HTTP library also shows its headers and body, which are private but often explain the failure.
+- `src/trypatch/investigation/` carries out the core's steps. It's written once as `async` code for sync and async functions: `runtimes.py` has the few things that differ, and `run_without_event_loop` runs the code to its end for a sync function, whose runtime never suspends. So every new kind of waiting belongs in a runtime.
+- Options have the names of the JavaScript library's in snake_case, and `core_options.py` converts them to the core's camelCase.
 
 ## Testing
+
+- `tests/test_shared_cases.py` runs [`../spec/`](../spec/README.md) for every service, sync and async. `UNSUPPORTED_FILES` and `UNSUPPORTED_CASES` list what the library can't do yet.
+- `tests/scripted_provider.py` plays the AI provider. No test calls a real one.
 
 One build works on every Python version from 3.12 on. Try another one with `uv run --isolated --python 3.15 pytest`.
