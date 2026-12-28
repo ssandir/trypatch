@@ -30,6 +30,7 @@ def create_core_function(
         "investigationTools": _describe_tools(ai_investigation.investigation_tools),
         "resultTools": _describe_tools(ai_investigation.result_tools),
         "customErrors": [_describe_custom_error(custom_error) for custom_error in custom_errors],
+        "memory": ai_investigation.memory and _convert_to_core_names(ai_investigation.memory),
         "redactConfig": ai_investigation.redact_config and _convert_to_core_names(ai_investigation.redact_config),
     }
     try:
@@ -61,7 +62,7 @@ def _convert_to_core_names(options: Any) -> dict[str, Any]:
         by_alias=True,
         exclude_none=True,
         # The core doesn't know these.
-        exclude={"http_client", "allow_function_source"},
+        exclude={"http_client", "allow_function_source", "store"},
         # They could show an API key of the wrong type, which the core rejects anyway.
         warnings=False,
     )

@@ -3,24 +3,16 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 import httpx2
-import pydantic
-from pydantic.alias_generators import to_camel
 
+from .core_names import CORE_NAMES
 from .custom_errors import CustomError
+from .memory import InvestigationMemory
 from .tools import Tool
-
-
-def _get_name_in_core(name: str) -> str:
-    return "baseURL" if name == "base_url" else to_camel(name)
-
-
-# Used by `core_options.py`, where Pydantic writes these options as JSON.
-_CORE_NAMES = pydantic.ConfigDict(alias_generator=_get_name_in_core, arbitrary_types_allowed=True)
 
 
 @dataclass(frozen=True, kw_only=True)
 class _ProviderOptions:
-    __pydantic_config__ = _CORE_NAMES
+    __pydantic_config__ = CORE_NAMES
 
     max_tool_iterations: int | None = None
     """Most model turns spent calling tools before it has to answer. Unlimited by default."""
@@ -73,7 +65,7 @@ type InvestigationProvider = Claude | OpenAi | OpenAiCompatible
 class InvestigationBehavior:
     """The system prompt, and what the AI may see and answer."""
 
-    __pydantic_config__ = _CORE_NAMES
+    __pydantic_config__ = CORE_NAMES
 
     system_prompt: str | None = None
     """Replaces the default one."""
@@ -103,7 +95,7 @@ class RedactPattern:
 class RedactConfig:
     """What is hidden from the AI provider, besides the API keys, tokens, emails and similar that always are."""
 
-    __pydantic_config__ = _CORE_NAMES
+    __pydantic_config__ = CORE_NAMES
 
     terms: Sequence[str] = ()
     """Words to always hide."""
@@ -131,5 +123,7 @@ class AiInvestigation:
     result_tools: Sequence[Tool[..., Any]] = ()
     """The AI can choose one as its answer, and the caller gets what it returns."""
     custom_errors: Sequence[CustomError] = ()
+    memory: InvestigationMemory | None = None
+    """Off by default."""
     redact_config: RedactConfig | Literal[False] = field(default_factory=RedactConfig)
     """`False` sends everything as it is."""

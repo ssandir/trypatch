@@ -22,7 +22,7 @@ A call's `expected` has what it `returns` or `throws`, and the `outcome` that `o
 
 Two placeholders are filled in when a case runs:
 
-- `$ORDER`: how an expression reads the `order` argument, `args[0]` in JavaScript
+- `$ORDER`: how an expression reads the `order` argument, `args[0]` in JavaScript and `args.order` in Python
 - `$EMAIL_PLACEHOLDER`: what the request showed instead of the email
 
 ## Changing cases

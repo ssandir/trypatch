@@ -18,12 +18,13 @@ uv run ruff format
 - `src/trypatch/failed_call/` turns a failed call into what the core shows the model. An application's object shows its stored public attributes, because its properties and its own `__repr__` could query a database. The rest is printed by `reprlib`, which can still run a `__repr__` inside a few types, such as a named tuple or `orders.values()`; that's accepted to keep the code small. The response of a known HTTP library also shows its headers and body, which are private but often explain the failure.
 - `src/trypatch/investigation/` carries out the core's steps. It's written once as `async` code for sync and async functions: `runtimes.py` has the few things that differ, and `run_without_event_loop` runs the code to its end for a sync function, whose runtime never suspends. So every new kind of waiting belongs in a runtime.
 - Pydantic reads the parameters of a tool or a custom error, writes their JSON Schema and checks the AI's values (`described_types.py`). It needs every type hint to be a real import. The decorated function is often existing code, so `return_type.py` reads only its return type, and its parameters may use types that are only imported for type checkers.
+- `failed_call/expression_data.py` gives memory's expressions the failed call as data, with the same attribute names as the prompt. It isn't done by Pydantic, which runs computed properties and writes dates as text, while expressions need real ones. What a tool returns does go through Pydantic, so its dates are text.
 - An investigation tool's error always goes back to the AI. Only a result tool can end the call with `TrypatchFatalError` or a custom error that propagates.
 - `src/trypatch/options/` has what consumers write. Options have the names of the JavaScript library's in snake_case, and Pydantic writes them in the core's camelCase.
 
 ## Testing
 
-- `tests/test_shared_cases.py` runs [`../spec/`](../spec/README.md) for every service, sync and async. `UNSUPPORTED_FILES` and `UNSUPPORTED_CASES` list what the library can't do yet.
+- `tests/test_shared_cases.py` runs [`../spec/`](../spec/README.md) for every service, sync and async.
 - `tests/scripted_provider.py` plays the AI provider. No test calls a real one.
 
 One build works on every Python version from 3.12 on. Try another one with `uv run --isolated --python 3.15 pytest`.

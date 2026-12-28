@@ -33,11 +33,14 @@ class CustomErrorFactory:
     parameters_type: pydantic.TypeAdapter[Any] | None
     """`None` for an exception that is created without arguments."""
 
+    def parse(self, parameters: object) -> Any:
+        return None if self.parameters_type is None else self.parameters_type.validate_json(json.dumps(parameters))
+
     def create(self, parameters: object) -> Exception:
         error_class = self.definition.error_class
+        parsed = self.parse(parameters)
         if self.parameters_type is None:
             return error_class()
-        parsed = self.parameters_type.validate_json(json.dumps(parameters))
         return error_class(**parsed) if self.definition.parameters is None else error_class(parsed)
 
 

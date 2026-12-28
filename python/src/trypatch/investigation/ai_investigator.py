@@ -12,6 +12,7 @@ from ..failed_call.source_code import read_source_code
 from ..options.ai_investigation import AiInvestigation
 from ..options.core_options import create_core_function
 from ..options.custom_errors import prepare_custom_error
+from .memory_storage import MemoryStorage
 from .outcome import AppliedOutcome, OutcomeApplier
 from .return_type import read_result_type
 from .runtimes import AsyncRuntime, Runtime, SyncRuntime
@@ -29,7 +30,9 @@ class AiInvestigator:
         self._options = options
         self._is_async = inspect.iscoroutinefunction(function)
         self._runtime = _create_runtime(function, options, is_async=self._is_async)
-        _reject_async_tools_of_sync_function(function, options, is_async=self._is_async)
+        if not self._is_async:
+            _reject_async_functions(function, options)
+        self._memory_storage = MemoryStorage(options.memory, self._runtime)
         self._custom_errors = [prepare_custom_error(definition) for definition in options.custom_errors]
         self._source_code = _read_allowed_source_code(function, options)
         self._prepared: tuple[DecoratedFunction, OutcomeApplier] | None = None
@@ -61,10 +64,11 @@ class AiInvestigator:
             failed_call,
             function_kind="Python async function" if self._is_async else "Python function",
             source_code=self._source_code,
+            has_memory=self._options.memory is not None,
         )
         investigation = core_function.start_investigation(core_json)
         tool_runner = ToolRunner(self._options, self._runtime, failed_call)
-        return await run_steps(investigation, self._runtime, tool_runner, outcome_applier)
+        return await run_steps(investigation, self._runtime, tool_runner, self._memory_storage, outcome_applier)
 
 
 def _create_runtime(function: FunctionType, options: AiInvestigation, *, is_async: bool) -> Runtime:
@@ -79,10 +83,13 @@ def _create_runtime(function: FunctionType, options: AiInvestigation, *, is_asyn
     )
 
 
-def _reject_async_tools_of_sync_function(function: FunctionType, options: AiInvestigation, *, is_async: bool) -> None:
+def _reject_async_functions(function: FunctionType, options: AiInvestigation) -> None:
     for tool in (*options.investigation_tools, *options.result_tools):
-        if tool.is_async and not is_async:
+        if tool.is_async:
             raise TrypatchConfigError(f"{function.__qualname__} is a sync function, so tool {tool.name} can't be async")
+    store = None if options.memory is None else options.memory.store
+    if store is not None and (inspect.iscoroutinefunction(store.get) or inspect.iscoroutinefunction(store.set)):
+        raise TrypatchConfigError(f"{function.__qualname__} is a sync function, so its memory store can't be async")
 
 
 def _read_allowed_source_code(function: FunctionType, options: AiInvestigation) -> str | None:

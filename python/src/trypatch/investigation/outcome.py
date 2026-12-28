@@ -10,6 +10,7 @@ from ..errors import (
     TrypatchNoApplicableOutcomeError,
     TrypatchUncertainResultError,
 )
+from ..failed_call.error_text import summarize_error
 from ..options.ai_investigation import AiInvestigation
 from ..options.custom_errors import CustomErrorFactory
 from .runtimes import Runtime
@@ -25,6 +26,8 @@ FALLBACK_ERRORS: dict[str, type[Exception]] = {
 @dataclass(frozen=True, kw_only=True)
 class AppliedOutcome:
     explanation: str
+    source: str
+    """`investigation`, `memory`, or `memoryConfirmation` when the AI confirmed what memory had."""
     value: object = None
     error: Exception | None = None
     """Set when the outcome is an error, or when applying it failed."""
@@ -47,13 +50,28 @@ class OutcomeApplier:
         propagating_classes = [definition.error_class for definition in options.custom_errors if definition.propagate]
         self._propagating_classes: tuple[type[Exception], ...] = (TrypatchFatalError, *propagating_classes)
 
-    async def apply(self, outcome: dict[str, Any]) -> AppliedOutcome:
+    def find_problem(self, outcome: dict[str, Any]) -> str | None:
+        """Checks what the outcome contains, but doesn't run its result tool."""
+        try:
+            match outcome["type"]:
+                case "result":
+                    self._parse_result(outcome["result"])
+                case "resultTool":
+                    self._result_tools[outcome["toolName"]].parse(outcome["input"])
+                case "error":
+                    self._custom_errors[outcome["error"]].parse(outcome["errorSchema"])
+        except Exception as error:  # noqa: BLE001 - the consumer's types can have their own validators.
+            return summarize_error(error)
+        return None
+
+    async def apply(self, outcome: dict[str, Any], source: str) -> AppliedOutcome:
         explanation = outcome["explanation"]
         try:
-            return AppliedOutcome(explanation=explanation, value=await self._get_value_or_raise(outcome))
+            value = await self._get_value_or_raise(outcome)
+            return AppliedOutcome(explanation=explanation, source=source, value=value)
         except Exception as error:  # noqa: BLE001 - a result tool can raise anything.
             propagates = isinstance(error, self._propagating_classes)
-            return AppliedOutcome(explanation=explanation, error=error, propagates=propagates)
+            return AppliedOutcome(explanation=explanation, source=source, error=error, propagates=propagates)
 
     async def _get_value_or_raise(self, outcome: dict[str, Any]) -> object:
         match outcome["type"]:

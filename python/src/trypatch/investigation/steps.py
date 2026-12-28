@@ -4,6 +4,8 @@ import logging
 import httpx2
 
 from .._core import Investigation
+from ..failed_call.error_text import summarize_error
+from .memory_storage import MemoryStorage
 from .outcome import AppliedOutcome, OutcomeApplier
 from .runtimes import HttpRequest, Runtime
 from .tool_runner import ToolRunner
@@ -12,7 +14,11 @@ logger = logging.getLogger("trypatch")
 
 
 async def run_steps(
-    investigation: Investigation, runtime: Runtime, tool_runner: ToolRunner, outcome_applier: OutcomeApplier
+    investigation: Investigation,
+    runtime: Runtime,
+    tool_runner: ToolRunner,
+    memory_storage: MemoryStorage,
+    outcome_applier: OutcomeApplier,
 ) -> AppliedOutcome:
     """`Step` in the core's `steps/mod.rs` describes each step and its reply."""
     applied_outcome: AppliedOutcome | None = None
@@ -33,10 +39,17 @@ async def run_steps(
                 reply = None
             case "runTools":
                 reply = await tool_runner.run_all(step["calls"])
+            case "readMemory":
+                reply = await memory_storage.read(step["key"])
+            case "writeMemory":
+                reply = await memory_storage.write(step["key"], step["value"])
+            case "checkOutcome":
+                reply = outcome_applier.find_problem(step["outcome"])
             case "applyOutcome":
-                applied_outcome = await outcome_applier.apply(step["outcome"])
-                result_tool_failed = step["outcome"]["type"] == "resultTool" and applied_outcome.error is not None
-                reply = str(applied_outcome.error) if result_tool_failed else None
+                applied_outcome = await outcome_applier.apply(step["outcome"], step["source"])
+                reply = None
+                if step["outcome"]["type"] == "resultTool" and applied_outcome.error is not None:
+                    reply = summarize_error(applied_outcome.error)
             case "acquireLimiterSlot" | "releaseLimiterSlot":
                 reply = None
             case "failed":

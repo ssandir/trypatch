@@ -4,7 +4,7 @@ from typing import Any
 
 from .call import FailedCall
 from .error_text import format_error
-from .stored_attributes import read_stored_attributes
+from .stored_attributes import read_error_attributes, read_stored_attributes
 from .value_text import MAX_TOTAL_CHARACTERS, format_value
 
 
@@ -32,8 +32,5 @@ def _list_inner_values(value: object) -> dict[Any, object]:
     if isinstance(value, list | tuple | set | frozenset | deque):
         return dict(enumerate(value))
     if isinstance(value, BaseException):
-        named: dict[Any, object] = {"message": str(value), "cause": value.__cause__ or value.__context__}
-        if isinstance(value, BaseExceptionGroup):
-            named["exceptions"] = value.exceptions
-        return {**named, **read_stored_attributes(value)}
+        return {**read_error_attributes(value)}
     return {**read_stored_attributes(value)}

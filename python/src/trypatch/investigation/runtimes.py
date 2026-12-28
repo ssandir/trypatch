@@ -1,14 +1,13 @@
 """How an investigation waits: it blocks the thread for a sync function, and awaits for an async one."""
 
 import asyncio
+import inspect
 import time
-from collections.abc import Coroutine, Sequence
+from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
 import httpx2
-
-from ..options.tools import Tool
 
 
 @dataclass(frozen=True)
@@ -24,7 +23,8 @@ class Runtime(Protocol):
 
     async def wait(self, milliseconds: int) -> None: ...
 
-    async def call_tool(self, tool: Tool[..., Any], arguments: dict[str, Any]) -> object: ...
+    async def call(self, function: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Any:
+        """Calls a function of the consumer."""
 
     async def run_all[Returned](self, coroutines: Sequence[Coroutine[Any, Any, Returned]]) -> list[Returned]: ...
 
@@ -50,8 +50,15 @@ class SyncRuntime:
     async def wait(self, milliseconds: int) -> None:
         time.sleep(milliseconds / 1000)  # noqa: ASYNC251 - blocking is what this runtime is for.
 
-    async def call_tool(self, tool: Tool[..., Any], arguments: dict[str, Any]) -> object:
-        return tool.function(**arguments)
+    async def call(self, function: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Any:
+        returned = function(*args, **kwargs)
+        if inspect.isawaitable(returned):
+            if inspect.iscoroutine(returned):
+                returned.close()  # Otherwise Python also warns that nothing awaited it.
+            # Only the name, because the object it belongs to could show its connection details.
+            name = getattr(function, "__qualname__", type(function).__name__)
+            raise TypeError(f"{name} is async, which only works for an async decorated function")
+        return returned
 
     async def run_all[Returned](self, coroutines: Sequence[Coroutine[Any, Any, Returned]]) -> list[Returned]:
         # One after another, because the tools of a sync function may not expect to run in other threads.
@@ -77,11 +84,12 @@ class AsyncRuntime:
     async def wait(self, milliseconds: int) -> None:
         await asyncio.sleep(milliseconds / 1000)
 
-    async def call_tool(self, tool: Tool[..., Any], arguments: dict[str, Any]) -> object:
-        if tool.is_async:
-            return await tool.function(**arguments)
-        # In a thread, because a sync tool would block the event loop.
-        return await asyncio.to_thread(tool.function, **arguments)
+    async def call(self, function: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Any:
+        if inspect.iscoroutinefunction(function):
+            return await function(*args, **kwargs)
+        # In a thread, because a sync function would block the event loop.
+        returned = await asyncio.to_thread(function, *args, **kwargs)
+        return await returned if inspect.isawaitable(returned) else returned
 
     async def run_all[Returned](self, coroutines: Sequence[Coroutine[Any, Any, Returned]]) -> list[Returned]:
         return await asyncio.gather(*coroutines)

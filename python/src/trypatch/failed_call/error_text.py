@@ -7,6 +7,10 @@ from .value_text import format_value
 MAX_TRACEBACK_CHARACTERS = 200_000
 
 
+def summarize_error(error: BaseException) -> str:
+    return f"{type(error).__name__}: {error}"
+
+
 def format_error(error: BaseException) -> str:
     """The traceback without source lines, which are the consumer's code, but with what each error stores, such as a
     status."""

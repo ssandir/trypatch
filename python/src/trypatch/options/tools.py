@@ -1,4 +1,5 @@
 import inspect
+import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -23,6 +24,9 @@ class Tool[**Params, Returned]:
 
     def __call__(self, *args: Params.args, **kwargs: Params.kwargs) -> Returned:
         return self.function(*args, **kwargs)
+
+    def parse(self, tool_input: object) -> dict[str, Any]:
+        return self.parameters_type.validate_json(json.dumps(tool_input))
 
 
 @overload

@@ -119,7 +119,9 @@ async def _recover(
     if outcome.error is not None:
         _log_failure(function, outcome.error)
         return None
-    logger.info("Recovered a failed call of %s: %s", failed_call.function_name, outcome.explanation)
+    logger.info(
+        "Recovered a failed call of %s (source: %s): %s", failed_call.function_name, outcome.source, outcome.explanation
+    )
     return RecoveredValue(outcome.value)
 
 

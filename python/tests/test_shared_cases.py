@@ -18,6 +18,7 @@ from trypatch import (
     AiInvestigation,
     CustomError,
     InvestigationBehavior,
+    InvestigationMemory,
     RedactConfig,
     TrypatchFatalError,
     tool,
@@ -27,13 +28,11 @@ from trypatch import (
 SPEC_FOLDER = Path(__file__).parents[2] / "spec"
 DECORATED_FUNCTION = json.loads((SPEC_FOLDER / "decoratedFunction.json").read_text())
 
-# These need memory, which this library doesn't have yet.
-UNSUPPORTED_FILES = ["memory.json"]
-
 
 def read_cases() -> list[dict[str, Any]]:
-    files = [file for file in sorted((SPEC_FOLDER / "cases").glob("*.json")) if file.name not in UNSUPPORTED_FILES]
-    return [case for file in files for case in json.loads(file.read_text())]
+    files = sorted((SPEC_FOLDER / "cases").glob("*.json"))
+    # `$ORDER` is how an expression reads the argument.
+    return [case for file in files for case in json.loads(file.read_text().replace("$ORDER", "args.order"))]
 
 
 class Quote(pydantic.BaseModel):
@@ -88,6 +87,28 @@ class CaseTools:
         return result["returns"]
 
 
+class MemoryInTest:
+    def __init__(self) -> None:
+        self.texts: dict[str, str] = {}
+
+    def get(self, key: str) -> str | None:
+        return self.texts.get(key)
+
+    def set(self, key: str, value: str) -> None:
+        self.texts[key] = value
+
+    def describe(self) -> dict[str, list[dict[str, object]]]:
+        stored = json.loads(next(iter(self.texts.values()), "{}"))
+        return {
+            "entries": [
+                {**entry, "nonMatchingCalls": len(entry["nonMatchingCalls"])} for entry in stored.get("entries", [])
+            ],
+            "failedEntries": [
+                {**entry, "failure": entry["failure"]["type"]} for entry in stored.get("failedEntries", [])
+            ],
+        }
+
+
 def convert_reply(reply: dict[str, Any]) -> httpx2.Response | str | ToolCalls:
     if "httpError" in reply:
         http_error = reply["httpError"]
@@ -132,9 +153,14 @@ def _without_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_shared_case(
     case: dict[str, Any], is_async: bool, service_name: ServiceName, caplog: pytest.LogCaptureFixture
 ) -> None:
+    caplog.set_level(logging.INFO, logger="trypatch")
     provider = ScriptedProvider(service_name, [convert_reply(reply) for reply in case["providerReplies"]])
     options = {name: rename_to_snake_case(changed) for name, changed in case.get("options", {}).items()}
     tools = CaseTools(case.get("toolResults", {}))
+    store = MemoryInTest()
+    memory = (
+        InvestigationMemory(store=store, namespace="get_quote", **options["memory"]) if "memory" in options else None
+    )
     decorate = trypatch(
         ai_investigation=AiInvestigation(
             investigation_provider=provider.create_options(
@@ -145,25 +171,44 @@ def test_shared_case(
             investigation_tools=[tool(tools.look_up)],
             result_tools=[tool(tools.list_price)],
             custom_errors=[CustomError(error_class=OutOfStock, propagate=True), CustomError(error_class=NotForSale)],
+            memory=memory,
         )
     )
-    [call] = case["calls"]
-    original_error = HttpError(call["error"])
+    original_errors = iter([HttpError(call["error"]) for call in case["calls"]])
 
     def get_quote(order: dict[str, object]) -> Quote:
-        raise original_error
+        raise next(original_errors)
 
     async def get_quote_async(order: dict[str, object]) -> Quote:
-        raise original_error
+        raise next(original_errors)
 
     get = run_in_event_loop(decorate(get_quote_async)) if is_async else decorate(get_quote)
+    for call in case["calls"]:
+        caplog.clear()
+        check_call(get, call, caplog)
+    assert len(provider.requests) == case["expected"]["providerRequests"]
+    assert tools.runs == case["expected"]["toolRuns"]
+    for hidden_text in case["expected"].get("neverSentToProvider", []):
+        assert all(hidden_text not in request for request in provider.requests)
+    if "memory" in case["expected"]:
+        for kind, expected_entries in case["expected"]["memory"].items():
+            stored_entries = store.describe()[kind]
+            assert len(stored_entries) == len(expected_entries)
+            for stored, expected in zip(stored_entries, expected_entries, strict=True):
+                assert stored.items() >= expected.items()
+
+
+def check_call(
+    get: Callable[[dict[str, object]], Quote], call: dict[str, Any], caplog: pytest.LogCaptureFixture
+) -> None:
     expected = call["expected"]
     if "returns" in expected:
         assert get(call["order"]).model_dump(exclude_none=True) == expected["returns"]
+        assert f"(source: {expected['outcome']['source']})" in caplog.text
     elif expected["throws"] == "originalError":
         with pytest.raises(HttpError) as raised:
             get(call["order"])
-        assert raised.value is original_error
+        assert vars(raised.value) == call["error"]
         [logged] = [record for record in caplog.records if record.levelno == logging.ERROR]
         assert logged.exc_info
         logged_error = describe_error(logged.exc_info[1])
@@ -172,7 +217,3 @@ def test_shared_case(
         with pytest.raises((OutOfStock, TrypatchFatalError)) as propagated:
             get(call["order"])
         assert describe_error(propagated.value).items() >= expected["throws"].items()
-    assert len(provider.requests) == case["expected"]["providerRequests"]
-    assert tools.runs == case["expected"]["toolRuns"]
-    for hidden_text in case["expected"].get("neverSentToProvider", []):
-        assert all(hidden_text not in request for request in provider.requests)

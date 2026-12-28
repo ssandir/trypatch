@@ -4,6 +4,8 @@ import sys
 from .stored_attributes import read_stored_attributes
 
 MAX_TOTAL_CHARACTERS = 100_000
+# With 8, 100 products and categories that list each other take seconds and millions of characters.
+MAX_NESTED_VALUES = 6
 
 
 def format_value(value: object) -> str:
@@ -19,8 +21,7 @@ class ValuePrinter(reprlib.Repr):
     def __init__(self) -> None:
         # The model can read the rest with the built-in tool read_call_context, so the prompt stays small.
         super().__init__(
-            # With 8, 100 products and categories that list each other take seconds and millions of characters.
-            maxlevel=6,
+            maxlevel=MAX_NESTED_VALUES,
             maxdict=200,
             maxlist=100,
             maxtuple=100,
@@ -53,7 +54,7 @@ class ValuePrinter(reprlib.Repr):
                 return f"{type(x).__name__}({self.repr_dict(dict(x), level)})"
             if isinstance(x, list):
                 return f"{type(x).__name__}({self.repr_list(list(x), level)})"
-            if _is_printed_by_python(x):
+            if is_printed_by_python(x):
                 return super().repr_instance(x, level)
             return self._print_attributes(x, read_stored_attributes(x), level)
         except Exception:  # noqa: BLE001 - such as Flask's `request` outside of a request.
@@ -69,7 +70,7 @@ class ValuePrinter(reprlib.Repr):
         return f"{type_name}({', '.join(printed)})"
 
 
-def _is_printed_by_python(value: object) -> bool:
+def is_printed_by_python(value: object) -> bool:
     """Whether its `__repr__` is from the standard library or compiled, as for dates, enums and NumPy arrays."""
     repr_method = type(value).__repr__
     # `object`'s own only shows a memory address.

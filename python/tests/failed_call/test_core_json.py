@@ -15,7 +15,10 @@ def test_the_core_shows_the_call_to_the_model() -> None:
         duration_ms=12,
     )
     core_json = convert_to_core_json(
-        failed_call, function_kind="Python async function", source_code="async def get(self, sku): ..."
+        failed_call,
+        function_kind="Python async function",
+        source_code="async def get(self, sku): ...",
+        has_memory=False,
     )
     function = DecoratedFunction(json.dumps({"investigationProvider": {"provider": "claude", "apiKey": "key"}}))
     investigation = function.start_investigation(core_json)

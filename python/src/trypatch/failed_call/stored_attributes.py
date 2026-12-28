@@ -28,6 +28,18 @@ def read_stored_attributes(value: object) -> dict[str, object]:
     return {name: attribute for name, attribute in attributes.items() if not name.startswith("_")}
 
 
+def read_error_attributes(error: BaseException) -> dict[str, object]:
+    """Also what Python keeps outside of the attributes: the message, and the errors that belong to it."""
+    attributes: dict[str, object] = {"message": str(error)}
+    # As in a traceback, which leaves out the error before `raise … from None`.
+    cause = error.__cause__ or (None if error.__suppress_context__ else error.__context__)
+    if cause is not None:
+        attributes["cause"] = cause
+    if isinstance(error, BaseExceptionGroup):
+        attributes["exceptions"] = error.exceptions
+    return attributes | read_stored_attributes(error)
+
+
 def _is_http_response(value: object) -> TypeGuard[HttpResponse]:
     library = type(value).__module__.partition(".")[0]
     return library in HTTP_LIBRARIES and type(value).__name__ == "Response"

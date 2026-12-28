@@ -19,6 +19,7 @@ from .options.ai_investigation import (
     RedactPattern,
 )
 from .options.custom_errors import CustomError
+from .options.memory import InvestigationMemory, InvestigationMemoryStore
 from .options.tools import Tool, tool
 
 __all__ = [
@@ -26,6 +27,8 @@ __all__ = [
     "Claude",
     "CustomError",
     "InvestigationBehavior",
+    "InvestigationMemory",
+    "InvestigationMemoryStore",
     "InvestigationProvider",
     "OpenAi",
     "OpenAiCompatible",
