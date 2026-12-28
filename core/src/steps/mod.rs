@@ -12,6 +12,12 @@ pub enum Step {
     SendHttpRequest(HttpRequest),
     /// The reply is `null`, once this much time has passed.
     Wait { milliseconds: u128 },
+    /// Wait until the consumer's limiter gives this call a slot. The reply is `null`, at once when there is no limiter. When
+    /// the limiter gives no slot, end the investigation.
+    AcquireLimiterSlot,
+    /// Give the slot back, so the next call can have it. The reply is `null`. Also give it back when the investigation ends
+    /// before this step.
+    ReleaseLimiterSlot,
     /// Write the message to the consumer's logger. The reply is `null`.
     Log { level: LogLevel, message: String },
     /// Connect to the consumer's MCP servers, and close the connections after the last step. The reply has a list of all

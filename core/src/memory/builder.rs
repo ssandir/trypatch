@@ -8,6 +8,9 @@ use crate::steps::ToolReply;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+/// Every step can keep a large result, or a tool's whole output, until the builder is done.
+const LARGEST_STEP_RESULTS_BYTES: usize = 100_000_000;
+
 /// A builder as the model writes it and memory stores it.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -67,6 +70,25 @@ pub struct BuilderResult {
     pub step_results: Map<String, Value>,
 }
 
+#[derive(Default)]
+struct StepResults {
+    by_name: Map<String, Value>,
+    json_bytes: usize,
+}
+
+impl StepResults {
+    fn add(&mut self, name: &str, result: Value) -> Result<(), String> {
+        self.json_bytes += result.to_string().len();
+        if self.json_bytes > LARGEST_STEP_RESULTS_BYTES {
+            return Err(format!(
+                "the results of all steps up to this one have more than {LARGEST_STEP_RESULTS_BYTES} bytes"
+            ));
+        }
+        self.by_name.insert(name.to_owned(), result);
+        Ok(())
+    }
+}
+
 pub struct Builder {
     named_steps: Vec<(String, Step)>,
     outcome_expression: BuilderExpression,
@@ -102,18 +124,18 @@ impl Builder {
         &self,
         call_variables: &CallVariables,
     ) -> Result<Option<Value>, String> {
-        let mut step_results = Map::new();
+        let mut step_results = StepResults::default();
         for (name, step) in &self.named_steps {
             let Step::Expression(expression) = step else {
                 return Ok(None);
             };
             let result = expression
-                .evaluate(call_variables, &step_results)
-                .map_err(|error| in_step(name, &error))?;
-            step_results.insert(name.clone(), result);
+                .evaluate(call_variables, &step_results.by_name)
+                .and_then(|result| step_results.add(name, result));
+            result.map_err(|error| in_step(name, &error))?;
         }
         self.outcome_expression
-            .evaluate(call_variables, &step_results)
+            .evaluate(call_variables, &step_results.by_name)
             .map(Some)
     }
 
@@ -124,11 +146,11 @@ impl Builder {
         toolset: &Toolset<'_>,
         redactor: &mut ConversationRedactor,
     ) -> Result<BuilderResult, BuildError> {
-        let mut step_results = Map::new();
+        let mut step_results = StepResults::default();
         for (name, step) in &self.named_steps {
             let failed = |error: String| BuildError::BuilderFailed(in_step(name, &error));
             let evaluate = |expression: &BuilderExpression| {
-                let result = expression.evaluate(call_variables, &step_results);
+                let result = expression.evaluate(call_variables, &step_results.by_name);
                 result.map_err(failed)
             };
             let result = match step {
@@ -147,15 +169,15 @@ impl Builder {
                     }
                 }
             };
-            step_results.insert(name.clone(), result);
+            step_results.add(name, result).map_err(failed)?;
         }
         let outcome_without_explanation = self
             .outcome_expression
-            .evaluate(call_variables, &step_results)
+            .evaluate(call_variables, &step_results.by_name)
             .map_err(BuildError::BuilderFailed)?;
         Ok(BuilderResult {
             outcome_without_explanation,
-            step_results,
+            step_results: step_results.by_name,
         })
     }
 }
@@ -275,5 +297,14 @@ mod tests {
         }
         let invalid_input = build(json!([tool_step("look_up", "{")])).unwrap_err();
         assert!(invalid_input.starts_with("Step \"found\": Invalid CEL expression: "));
+    }
+
+    #[test]
+    fn stops_when_the_steps_keep_too_much() {
+        let long_text = json!("a".repeat(60_000_000));
+        let mut step_results = StepResults::default();
+        assert_eq!(step_results.add("one", long_text.clone()), Ok(()));
+        let error = step_results.add("two", long_text).unwrap_err();
+        assert!(error.ends_with("more than 100000000 bytes"), "{error}");
     }
 }

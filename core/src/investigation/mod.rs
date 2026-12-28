@@ -41,14 +41,18 @@ pub async fn investigate(
     } = match reused {
         Some(reused) => reused,
         None => {
-            decide_in_conversation(
+            library.acquire_limiter_slot().await?;
+            let decided = decide_in_conversation(
                 &library,
                 checked_options,
                 &toolset,
                 memory.as_ref(),
                 failed_call,
             )
-            .await?
+            .await?;
+            // Before the outcome is applied, because a slow result tool shouldn't keep other calls from the model.
+            library.release_limiter_slot().await?;
+            decided
         }
     };
     let result_tool_error = library.apply_outcome(outcome.clone(), source).await?;

@@ -62,6 +62,9 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+        env:
+          # The test with broken replies otherwise searches for only a tenth of a second.
+          ARBTEST_BUDGET_MS: 30000
 
   test:
     name: Test (Node ${{ matrix.node }}${{ matrix.zod && format(', zod {0}', matrix.zod) || '' }})

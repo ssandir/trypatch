@@ -1,11 +1,13 @@
 //! Runs the CEL expressions the model writes for memory. They can only read the values they're given and compute with
 //! them.
+mod created_data;
 mod values;
 
 pub use values::{CallData, CallVariables};
 
 use cel::parser::Expression;
 use cel::{Context, Env, ExecutionError, RuntimeOptions, extensions};
+use created_data::{MOST_CREATED_BYTES, add_counting_functions, count_created_data};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
@@ -82,10 +84,12 @@ fn compile(source: &str) -> Result<Expression, String> {
         ));
     }
     let parser = ENVIRONMENT.as_ref()?.parser();
-    parser
+    let mut expression = parser
         .max_recursion_depth(DEEPEST_NESTING)
         .parse(source)
-        .map_err(|error| format!("Invalid CEL expression: {error}"))
+        .map_err(|error| format!("Invalid CEL expression: {error}"))?;
+    count_created_data(&mut expression);
+    Ok(expression)
 }
 
 fn new_context(call_variables: &CallVariables) -> Result<Context<'static, 'static>, String> {
@@ -93,6 +97,7 @@ fn new_context(call_variables: &CallVariables) -> Result<Context<'static, 'stati
     context
         .add_function("parseJson", parse_json)
         .map_err(|error| error.to_string())?;
+    add_counting_functions(&mut context).map_err(|error| error.to_string())?;
     call_variables.add_to(&mut context);
     Ok(context)
 }
@@ -108,6 +113,9 @@ fn evaluate(expression: &Expression, context: Context) -> Result<cel::Value, Str
             ),
             ExecutionError::UnsupportedKeyType(key) => {
                 format!("a {} can't be a map's key", key.type_of())
+            }
+            ExecutionError::Interrupted => {
+                format!("the expression creates more than {MOST_CREATED_BYTES} bytes of data")
             }
             other => other.to_string(),
         };
@@ -166,6 +174,11 @@ mod tests {
             ("parseJson(error.body).wait * 1000.0", json!(3_000)),
             ("'sku-' + string(int(args[0].qty))", json!("sku-3")),
             ("string(timing.startedAt)", json!("2026-12-24T10:00:00Z")),
+            ("'a-b-c'.replace('-', '')", json!("abc")),
+            ("'a-b-c'.replace('-', '', 1)", json!("ab-c")),
+            ("'a-b-c'.replace('-', '', -1)", json!("abc")),
+            ("'a-b-c'.split('-').map(x, x + '!').join()", json!("a!b!c!")),
+            ("'a-b-c'.split('-').join('+')", json!("a+b+c")),
             (
                 "timing.startedAt + duration('1h')",
                 json!("2026-12-24T11:00:00+00:00"),
@@ -195,6 +208,10 @@ mod tests {
                 "CEL evaluation failed: a map can't be a map's key",
             ),
             (
+                "[error].join() == ''",
+                "CEL evaluation failed: Unexpected type: got 'map', want 'string'",
+            ),
+            (
                 "size(steps) == 0",
                 "CEL evaluation failed: Undeclared reference to 'steps'",
             ),
@@ -211,11 +228,30 @@ mod tests {
             "size([0,1,2,3,4,5,6,7,8,9].map(a, ".repeat(6) + "1" + &"))".repeat(6);
         let too_long = "1 + ".repeat(3_000) + "1";
         let too_large = "'aaaaaaaaaa'".to_owned() + &".replace('a', 'aaaaaaaaaa')".repeat(6);
+        let growing_replacements =
+            "'aaaaaaaaaa'".to_owned() + &".replace('a', 'aaaaaaaaaa')".repeat(9);
+        let doubled = |doubling: &str| {
+            let bindings = format!("cel.bind(a, {doubling}, ").repeat(24);
+            format!(
+                "cel.bind(a, ['some text'], {bindings}size(a){}",
+                ")".repeat(25)
+            )
+        };
+        let thousand_letters = "'a'".to_owned() + &".replace('a', 'aaaaaaaaaa')".repeat(3);
+        let long_separator =
+            format!("cel.bind(a, {thousand_letters}, a.split('').join(a).split('').join(a))");
+        // `exists` ignores errors as long as another item could still make it true.
+        let ignored_error = format!("[1, 2].exists(a, a == 2 || size({growing_replacements}) > 0)");
         for (source, expected) in [
             (nested, "Recursion limit of 33 exceeded"),
             (too_many_rounds, "iteration budget of 20000 exceeded"),
             (too_long, "longer than 8000 bytes"),
             (too_large, "the result is too large"),
+            (growing_replacements, "creates more than 20000000 bytes"),
+            (doubled("a + a"), "creates more than 20000000 bytes"),
+            (doubled("[a, a]"), "creates more than 20000000 bytes"),
+            (long_separator, "creates more than 20000000 bytes"),
+            (ignored_error, "creates more than 20000000 bytes"),
         ] {
             let error = build(&source).unwrap_err();
             assert!(error.contains(expected), "{error}");

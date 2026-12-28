@@ -34,6 +34,14 @@ impl LanguageLibrary {
         self.ask_for(Step::Wait { milliseconds }).await
     }
 
+    pub async fn acquire_limiter_slot(&self) -> Result<(), String> {
+        self.ask_for(Step::AcquireLimiterSlot).await
+    }
+
+    pub async fn release_limiter_slot(&self) -> Result<(), String> {
+        self.ask_for(Step::ReleaseLimiterSlot).await
+    }
+
     pub async fn log_warning(&self, message: String) -> Result<(), String> {
         let level = LogLevel::Warn;
         self.ask_for(Step::Log { level, message }).await

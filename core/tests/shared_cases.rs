@@ -1,5 +1,7 @@
 //! Runs the cases in `../spec` with a simulated language library that also plays the provider.
 #![allow(clippy::unwrap_used)]
+use arbtest::arbitrary::{Result as ArbitraryResult, Unstructured};
+use arbtest::arbtest;
 use regex::Regex;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -7,6 +9,8 @@ use std::fs::read_to_string;
 use trypatch_core::api::DecoratedFunction;
 
 const PROVIDERS: [&str; 3] = ["claude", "openai", "openai-compatible"];
+/// Far more than any case needs.
+const MOST_STEPS_OF_ONE_CALL: usize = 200;
 const TOPICS: [&str; 5] = ["memory", "outcomes", "providerErrors", "redaction", "tools"];
 
 /// `$ORDER` in the cases is how an expression reads the argument.
@@ -36,8 +40,12 @@ fn without_property(definitions: &Value, property: &str) -> Value {
     definitions
 }
 
+/// Without a schema, a tool or an error takes no input.
 fn fits(schema: &Value, value: &Value) -> bool {
-    schema.is_null() || jsonschema::is_valid(schema, value)
+    match schema {
+        Value::Null => *value == json!({}),
+        schema => jsonschema::is_valid(schema, value),
+    }
 }
 
 /// `tool_calls` with an id each, in a provider's format.
@@ -143,6 +151,9 @@ struct SimulatedLibrary<'a> {
     tool_runs: Vec<Value>,
     sent_schema: Value,
     stored_memory: HashMap<String, String>,
+    holds_limiter_slot: bool,
+    /// How a reply becomes the text the core gets.
+    write_reply: &'a mut dyn FnMut(&Value) -> String,
 }
 
 impl SimulatedLibrary<'_> {
@@ -191,16 +202,28 @@ impl SimulatedLibrary<'_> {
             "error": call["error"].to_string(),
             "data": { "error": call["error"], "args": [call["order"]] },
         });
-        let mut investigation = function
-            .start_investigation(&failed_call.to_string())
-            .unwrap();
+        let mut investigation =
+            match function.start_investigation(&(self.write_reply)(&failed_call)) {
+                Ok(investigation) => investigation,
+                Err(error) => return json!({ "rejectedCall": error }),
+            };
         let mut call_end = json!({ "throws": "originalError", "outcome": null });
         let mut reply_json = None;
-        loop {
+        for _ in 0..MOST_STEPS_OF_ONE_CALL {
             let step = investigation.next_step(reply_json.as_deref());
             let step: Value = serde_json::from_str(&step).unwrap();
             let reply = match step["type"].as_str().unwrap() {
+                "acquireLimiterSlot" => {
+                    assert!(!self.holds_limiter_slot, "one call takes only one slot");
+                    self.holds_limiter_slot = true;
+                    Value::Null
+                }
+                "releaseLimiterSlot" => {
+                    self.holds_limiter_slot = false;
+                    Value::Null
+                }
                 "sendHttpRequest" => {
+                    assert!(self.holds_limiter_slot, "a request needs a slot");
                     let body = step["body"].as_str().unwrap();
                     self.sent_bodies.push(body.to_owned());
                     let body: Value = serde_json::from_str(body).unwrap();
@@ -229,16 +252,21 @@ impl SimulatedLibrary<'_> {
                     .map(|call| self.run_investigation_tool(call))
                     .collect(),
                 "applyOutcome" => {
+                    assert!(!self.holds_limiter_slot, "a result tool can be slow");
                     call_end = self.apply_outcome(&step["outcome"], &step["source"]);
                     let ran_result_tool = step["outcome"]["type"] == "resultTool";
                     let error = &call_end["outcome"]["error"];
                     json!((ran_result_tool && !error.is_null()).then(|| error.to_string()))
                 }
-                "finished" | "failed" => return call_end,
+                "finished" | "failed" => {
+                    self.holds_limiter_slot = false;
+                    return call_end;
+                }
                 unknown => panic!("The core asked for an unknown step: {unknown}"),
             };
-            reply_json = Some(reply.to_string());
+            reply_json = Some((self.write_reply)(&reply));
         }
+        panic!("the investigation doesn't end");
     }
 
     fn find_schema<'body>(&self, body: &'body Value) -> &'body Value {
@@ -421,7 +449,12 @@ fn describe_stored_memory(stored_memory: &HashMap<String, String>) -> Value {
     })
 }
 
-fn run(provider: &str, decorated_function: &Value, case: &Value) -> Value {
+fn run(
+    provider: &str,
+    decorated_function: &Value,
+    case: &Value,
+    write_reply: &mut dyn FnMut(&Value) -> String,
+) -> Value {
     let mut library = SimulatedLibrary {
         provider,
         decorated_function,
@@ -430,6 +463,8 @@ fn run(provider: &str, decorated_function: &Value, case: &Value) -> Value {
         tool_runs: Vec::new(),
         sent_schema: Value::Null,
         stored_memory: HashMap::new(),
+        holds_limiter_slot: false,
+        write_reply,
     };
     let mut call_ends = Vec::new();
     for call in items(&case["calls"]) {
@@ -474,7 +509,7 @@ fn behaves_as_the_shared_cases_describe() {
                 "toolRuns": case["expected"]["toolRuns"],
             });
             for provider in PROVIDERS {
-                let actual = run(provider, &decorated_function, case);
+                let actual = run(provider, &decorated_function, case, &mut Value::to_string);
                 if actual != expected {
                     differences.push(format!(
                         "{name}, with {provider}\n  expected {expected}\n  actual   {actual}"
@@ -484,4 +519,149 @@ fn behaves_as_the_shared_cases_describe() {
         }
     }
     assert!(differences.is_empty(), "\n{}", differences.join("\n"));
+}
+
+/// `value` with some parts missing, doubled or replaced, also inside JSON that's in a string.
+fn break_value(random: &mut Unstructured, value: &Value) -> ArbitraryResult<Value> {
+    // Without random bytes left, every choice would be the first one.
+    if random.is_empty() {
+        return Ok(value.clone());
+    }
+    if random.ratio(1, 50)? {
+        let odd_values = [
+            json!(null),
+            json!(true),
+            json!(-1),
+            json!(1.5e300),
+            json!(u64::MAX),
+            json!(""),
+            json!("é🎉\0"),
+            json!("[FR_EMAIL_0]"),
+            json!([[]]),
+            json!({}),
+            json!({ "$trypatch": { "bytes": "%" } }),
+            json!({ "$trypatch": { "timestamp": "+262142-12-31T23:59:59Z" } }),
+        ];
+        return random.choose(&odd_values).cloned();
+    }
+    match value {
+        Value::Array(items) => {
+            let mut broken = Vec::new();
+            for item in items {
+                let copies = *random.choose(&[1, 1, 1, 1, 1, 1, 1, 1, 0, 2])?;
+                for _ in 0..copies {
+                    broken.push(break_value(random, item)?);
+                }
+            }
+            Ok(Value::Array(broken))
+        }
+        Value::Object(entries) => {
+            let mut broken = serde_json::Map::new();
+            for (name, entry) in entries {
+                if !random.ratio(1, 50)? {
+                    broken.insert(name.clone(), break_value(random, entry)?);
+                }
+            }
+            Ok(Value::Object(broken))
+        }
+        Value::String(text) => match serde_json::from_str(text) {
+            Ok(json @ (Value::Array(_) | Value::Object(_))) => {
+                Ok(json!(break_value(random, &json)?.to_string()))
+            }
+            _ => break_text(random, text).map(Value::String),
+        },
+        other => Ok(other.clone()),
+    }
+}
+
+/// `text` with one character replaced by another one, or as it is.
+fn break_text(random: &mut Unstructured, text: &str) -> ArbitraryResult<String> {
+    if text.is_empty() || !random.ratio(1, 20)? {
+        return Ok(text.to_owned());
+    }
+    let mut characters: Vec<char> = text.chars().collect();
+    let index = random.choose_index(characters.len())?;
+    characters[index] = *random.choose(&['(', '\'', '"', '\\', '{', '0', '\0', '🎉'])?;
+    Ok(characters.into_iter().collect())
+}
+
+fn write_broken_or_whole(random: &mut Unstructured, reply: &Value) -> ArbitraryResult<String> {
+    // Most replies stay whole, or few investigations would get past their first steps.
+    if random.is_empty() || !random.ratio(1, 4)? {
+        return Ok(reply.to_string());
+    }
+    let broken = break_value(random, reply)?.to_string();
+    break_text(random, &broken)
+}
+
+/// `ARBTEST_BUDGET_MS=60000` searches for a minute. A failure prints a seed, which `ARBTEST_SEED` repeats.
+#[test]
+fn never_panics_on_broken_replies() {
+    let decorated_function = read_spec("decoratedFunction");
+    let cases = TOPICS.map(|topic| read_spec(&format!("cases/{topic}")));
+    arbtest(|random| {
+        let provider = random.choose(&PROVIDERS)?;
+        let topic_cases = random.choose(&cases)?;
+        let case = random.choose(items(topic_cases))?;
+        let mut write_reply = |reply: &Value| {
+            let written = write_broken_or_whole(random, reply);
+            written.unwrap_or_else(|_| reply.to_string())
+        };
+        run(provider, &decorated_function, case, &mut write_reply);
+        Ok(())
+    });
+}
+
+#[test]
+fn never_panics_on_broken_options_or_mcp_tools() {
+    let product = json!({ "$ref": "#/$defs/product" });
+    let schema = json!({
+        "type": "object",
+        "properties": { "products": { "type": "array", "items": product } },
+        "$defs": { "product": { "anyOf": [{ "type": "string" }, { "type": "null" }] } },
+    });
+    let tool = json!({ "name": "look_up", "description": "Looks up.", "parameters": schema });
+    let options = json!({
+        "investigationProvider": { "apiKey": "key", "baseURL": "http://localhost/v1", "model": "some-model" },
+        "investigationBehavior": { "allowUncertainResult": false, "systemPrompt": "You are careful." },
+        "redactConfig": { "disable": ["email"], "terms": ["price"], "patterns": [{ "id": "sku", "pattern": "sku-[0-9]+" }] },
+        "resultSchema": schema,
+        "customErrors": [{ "name": "OutOfStock", "errorParameterSchema": schema }],
+        "investigationTools": [tool],
+        "resultTools": [tool],
+        "mcpServers": [{ "name": "logs", "allowedTools": ["query"] }, { "name": "db" }],
+        "memory": { "namespace": "prices", "confirmationsRequired": 2 },
+    });
+    let mcp_tools = json!([{ "name": "query", "description": "Queries.", "inputSchema": schema }]);
+    let mcp_tools = json!({ "logs": mcp_tools, "db": mcp_tools });
+    let failed_call = json!({
+        "functionKind": "function",
+        "functionName": "getQuote",
+        "startedAt": "2026-12-24T10:00:00.000Z",
+        "durationMs": 12,
+        "arguments": "",
+        "error": "",
+        "data": { "error": {}, "args": [] },
+    });
+    arbtest(|random| {
+        let mut options = options.clone();
+        options["investigationProvider"]["provider"] = json!(random.choose(&PROVIDERS)?);
+        let Ok(function) = DecoratedFunction::new(&write_broken_or_whole(random, &options)?) else {
+            return Ok(());
+        };
+        let investigation = function.start_investigation(&failed_call.to_string());
+        let mut investigation = investigation.unwrap();
+        let mut step = investigation.next_step(None);
+        // The first request comes after these steps, and it already has all the options and tools in it.
+        while !step.contains("sendHttpRequest") && !step.contains(r#""type":"failed""#) {
+            let parsed_step: Value = serde_json::from_str(&step).unwrap();
+            let reply = match parsed_step["type"].as_str().unwrap() {
+                "connectMcpServers" => write_broken_or_whole(random, &mcp_tools)?,
+                "readMemory" => json!({ "value": null }).to_string(),
+                _ => Value::Null.to_string(),
+            };
+            step = investigation.next_step(Some(&reply));
+        }
+        Ok(())
+    });
 }

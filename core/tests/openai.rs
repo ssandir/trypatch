@@ -29,9 +29,17 @@ fn prices_by_product() -> Value {
     json!({ "type": "object", "additionalProperties": { "type": "number", "description": "Price by product." } })
 }
 
+/// Replies to the limiter steps itself, because most tests aren't about them.
 fn next_step(investigation: &mut Investigation, reply: Option<Value>) -> Value {
-    let reply_json = reply.map(|reply| reply.to_string());
-    serde_json::from_str(&investigation.next_step(reply_json.as_deref())).unwrap()
+    let mut reply_json = reply.map(|reply| reply.to_string());
+    loop {
+        let step = investigation.next_step(reply_json.as_deref());
+        let step: Value = serde_json::from_str(&step).unwrap();
+        if step["type"] != "acquireLimiterSlot" && step["type"] != "releaseLimiterSlot" {
+            return step;
+        }
+        reply_json = Some("null".to_owned());
+    }
 }
 
 fn first_request(provider: Value) -> Value {

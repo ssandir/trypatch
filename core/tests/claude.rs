@@ -25,9 +25,17 @@ fn start_investigation(changed_options: Value) -> Investigation {
         .unwrap()
 }
 
+/// Replies to the limiter steps itself, because most tests aren't about them.
 fn next_step(investigation: &mut Investigation, reply: Option<Value>) -> Value {
-    let reply_json = reply.map(|reply| reply.to_string());
-    serde_json::from_str(&investigation.next_step(reply_json.as_deref())).unwrap()
+    let mut reply_json = reply.map(|reply| reply.to_string());
+    loop {
+        let step = investigation.next_step(reply_json.as_deref());
+        let step: Value = serde_json::from_str(&step).unwrap();
+        if step["type"] != "acquireLimiterSlot" && step["type"] != "releaseLimiterSlot" {
+            return step;
+        }
+        reply_json = Some("null".to_owned());
+    }
 }
 
 fn sent_body(request_step: &Value) -> Value {
@@ -914,4 +922,22 @@ fn forgets_an_entry_that_wrongly_accepted_too_many_calls() {
     let messages = &sent_body(&request)["messages"];
     let prompt = messages[2]["content"][0]["text"].as_str().unwrap();
     assert!(prompt.starts_with("The adjustment is saved"), "{prompt}");
+}
+
+#[test]
+fn reuses_an_entry_other_calls_confirmed_while_this_one_waited_for_its_slot() {
+    let mut investigation = start_investigation(json!({ "memory": {} }));
+    let untrusted = memory_reply(json!([untrusted_entry(DOUBLES_THE_QUANTITY)]), json!([]));
+    let trusted = memory_reply(json!([trusted_entry(DOUBLES_THE_QUANTITY)]), json!([]));
+    next_step(&mut investigation, None);
+    let step = investigation.next_step(Some(&untrusted.to_string()));
+    assert_eq!(step, r#"{"type":"acquireLimiterSlot"}"#);
+    let step = next_step(&mut investigation, Some(Value::Null));
+    assert_eq!(step["type"], "readMemory");
+    next_step(&mut investigation, Some(trusted));
+    let step = investigation.next_step(Some("null"));
+    assert_eq!(step, r#"{"type":"releaseLimiterSlot"}"#);
+    let step = next_step(&mut investigation, Some(Value::Null));
+    assert_eq!(step["type"], "applyOutcome");
+    assert_eq!(step["source"], "memory");
 }

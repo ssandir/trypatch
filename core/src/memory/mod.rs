@@ -80,7 +80,7 @@ impl<'a> Memory<'a> {
         let mut redactor = ConversationRedactor::new(None)?;
         for entry in self.entries.find_matching(&self.call_variables).await? {
             // The oldest entry that works is the one that counts, so a trusted one after it doesn't.
-            if entry.confirmations < self.memory_options.confirmations_required {
+            if !self.is_trusted(&entry) {
                 return Ok(None);
             }
             let built = self
@@ -95,6 +95,10 @@ impl<'a> Memory<'a> {
             }
         }
         Ok(None)
+    }
+
+    fn is_trusted(&self, entry: &MemoryEntry) -> bool {
+        entry.confirmations >= self.memory_options.confirmations_required
     }
 
     /// Asks the model about the first entry that works for the call, or without one, for a new outcome and entry.
@@ -114,11 +118,20 @@ impl<'a> Memory<'a> {
             let built = self
                 .build_or_mark_failed(&entry, toolset, &mut conversation.redactor)
                 .await?;
-            if let Some(built) = built {
-                return self
-                    .confirm(conversation, toolset, user_prompt, entry, built)
-                    .await;
+            let Some(built) = built else {
+                continue;
+            };
+            // Other calls can have confirmed the entry while this one waited for its limiter slot.
+            if self.is_trusted(&entry) {
+                return Ok(DecidedOutcome {
+                    outcome: built.outcome,
+                    source: OutcomeSource::Memory,
+                    entry: Some(entry),
+                });
             }
+            return self
+                .confirm(conversation, toolset, user_prompt, entry, built)
+                .await;
         }
         self.investigate_and_learn(conversation, user_prompt).await
     }
