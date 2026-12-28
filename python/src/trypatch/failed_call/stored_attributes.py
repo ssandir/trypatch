@@ -1,0 +1,42 @@
+from collections.abc import Mapping
+from types import MemberDescriptorType
+from typing import Protocol, TypeGuard
+
+HTTP_LIBRARIES = ("requests", "httpx", "httpx2")
+
+
+class HttpResponse(Protocol):
+    status_code: int
+    headers: Mapping[str, str]
+    text: str
+
+
+def read_stored_attributes(value: object) -> dict[str, object]:
+    """The public attributes a value holds itself. Properties are left out, because reading one runs application code,
+    which could query a database."""
+    if _is_http_response(value):
+        return _read_http_response(value)
+    attributes = dict(vars(value)) if hasattr(value, "__dict__") else {}
+    for own_or_parent_class in type(value).__mro__:
+        for name, member in vars(own_or_parent_class).items():
+            # Python stores these outside `__dict__`: `__slots__`, and attributes of built-in types such as `OSError.errno`.
+            if isinstance(member, MemberDescriptorType):
+                try:
+                    attributes[name] = member.__get__(value)
+                except AttributeError:
+                    continue  # Not set yet.
+    return {name: attribute for name, attribute in attributes.items() if not name.startswith("_")}
+
+
+def _is_http_response(value: object) -> TypeGuard[HttpResponse]:
+    library = type(value).__module__.partition(".")[0]
+    return library in HTTP_LIBRARIES and type(value).__name__ == "Response"
+
+
+def _read_http_response(response: HttpResponse) -> dict[str, object]:
+    """What the server said, which the libraries store privately, instead of their public connection details."""
+    attributes: dict[str, object] = {"status_code": response.status_code, "headers": dict(response.headers)}
+    # Before the body has arrived, `text` would wait for it or raise.
+    if isinstance(vars(response).get("_content"), bytes):
+        attributes["text"] = response.text
+    return attributes
