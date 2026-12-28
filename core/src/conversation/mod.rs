@@ -1,14 +1,17 @@
 //! Asks the model, runs the tools it calls and returns its answer.
+mod mcp;
 pub mod redaction;
 mod tools;
 
 use crate::options::Options;
-use crate::providers::{ModelConversation, ModelReply, delay_before_retry, to_enforceable_schema};
+use crate::providers::{
+    ModelConversation, ModelReply, ModelToolCall, delay_before_retry, to_enforceable_schema,
+};
 use crate::steps::stepped_investigation::LanguageLibrary;
-use crate::steps::{HttpReply, HttpRequest, ToolCall};
+use crate::steps::{HttpReply, HttpRequest};
 use redaction::ConversationRedactor;
 use serde_json::{Value, json};
-use tools::run_tools;
+use tools::{offer_tools, run_tools};
 
 const SHOWN_ERROR_BODY_CHARACTERS: usize = 500;
 
@@ -21,7 +24,6 @@ pub async fn ask_model(
     answer_schema: &Value,
 ) -> Result<Value, String> {
     let provider = &options.investigation_provider;
-    let tools = &options.investigation_tools;
     let enforced_schema = to_enforceable_schema(provider, answer_schema);
     let mut redactor = ConversationRedactor::new(options.redact_config.as_ref())?;
     let system_prompt = redactor.redact_text(system_prompt)?;
@@ -30,11 +32,12 @@ pub async fn ask_model(
         Some(_) => user_prompt,
         None => format!("{user_prompt}\n\nReturn JSON matching this schema:\n{answer_schema:#}"),
     };
+    let offered_tools = offer_tools(library, options).await?;
     let mut model_conversation = ModelConversation::new(
         provider,
         &system_prompt,
         user_prompt,
-        tools,
+        offered_tools.iter().map(|tool| &tool.definition),
         enforced_schema,
     )?;
     let mut tool_iterations = 0;
@@ -55,13 +58,15 @@ pub async fn ask_model(
         tool_iterations += 1;
         let tool_calls = tool_calls.into_iter().map(|call| {
             let input = redactor.restore_value(call.input)?;
-            Ok(ToolCall {
+            Ok(ModelToolCall {
                 input: write_whole_numbers_as_integers(input),
                 ..call
             })
         });
         let tool_calls = tool_calls.collect::<Result<_, String>>()?;
-        let tool_replies = run_tools(library, tools, tool_calls).await?.into_iter();
+        let tool_replies = run_tools(library, &offered_tools, tool_calls)
+            .await?
+            .into_iter();
         let redacted_replies = tool_replies.map(|reply| redactor.redact_tool_reply(reply));
         model_conversation.add_tool_replies(redacted_replies.collect::<Result<_, _>>()?);
     }

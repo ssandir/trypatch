@@ -8,7 +8,7 @@ pub use retry::delay_before_retry;
 
 use crate::json_text::replace_half_characters;
 use crate::options::{InvestigationTool, ProviderOptions};
-use crate::steps::{HttpRequest, ToolCall, ToolReply};
+use crate::steps::{HttpRequest, ToolReply};
 use http::HeaderMap;
 use rig_core::completion::{
     AssistantContent, CompletionRequest, FinishReason, Message, ToolDefinition,
@@ -21,6 +21,14 @@ use rig_core::wire::{Body, Encoded, Mode, Wire, WireFrame, decode_reply};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
+
+/// OpenAI rejects longer names.
+pub const LONGEST_TOOL_NAME: usize = 64;
+
+/// OpenAI rejects a request when a tool's name has any other character.
+pub fn is_allowed_in_tool_name(character: char) -> bool {
+    character.is_ascii_alphanumeric() || "_-".contains(character)
+}
 
 /// `None` when the schema has to go in the prompt, because the provider can't use it.
 pub fn to_enforceable_schema(provider: &ProviderOptions, schema: &Value) -> Option<Value> {
@@ -61,15 +69,20 @@ pub struct ModelConversation {
 
 pub enum ModelReply {
     Answer(Value),
-    ToolCalls(Vec<ToolCall>),
+    ToolCalls(Vec<ModelToolCall>),
+}
+
+pub struct ModelToolCall {
+    pub name: String,
+    pub input: Value,
 }
 
 impl ModelConversation {
-    pub fn new(
+    pub fn new<'a>(
         provider: &ProviderOptions,
         system_prompt: &str,
         user_prompt: String,
-        tools: &[InvestigationTool],
+        tools: impl IntoIterator<Item = &'a InvestigationTool>,
         enforced_schema: Option<Value>,
     ) -> Result<Self, String> {
         let mut request = CompletionRequest::new(Message::user(user_prompt));
@@ -169,19 +182,22 @@ impl ModelConversation {
 
 fn define_tool(tool: &InvestigationTool) -> Result<ToolDefinition, String> {
     let name = ToolName::try_from(tool.name.as_str()).map_err(|error| error.to_string())?;
-    // Providers require an object schema, also from a tool without parameters.
-    let no_parameters = || json!({ "type": "object", "properties": {} });
-    let parameters = tool.parameters.clone().unwrap_or_else(no_parameters);
+    // Providers require an object schema, also from a tool without parameters, and OpenAI requires its `properties`.
+    let no_parameters = || json!({ "type": "object" });
+    let mut parameters = tool.parameters.clone().unwrap_or_else(no_parameters);
+    if let Some(schema) = parameters.as_object_mut() {
+        schema.entry("properties").or_insert_with(|| json!({}));
+    }
     Ok(ToolDefinition::new(name, &tool.description, parameters))
 }
 
-fn to_tool_call(call: &message::ToolCall) -> ToolCall {
+fn to_tool_call(call: &message::ToolCall) -> ModelToolCall {
     // rig repairs an input that isn't valid JSON, but the tool shouldn't run with a guess.
     let input = match &call.function.invalid_arguments {
         Some(invalid_input) => Value::String(invalid_input.clone()),
         None => call.function.arguments_value(),
     };
-    ToolCall {
+    ModelToolCall {
         name: call.function.name.to_string(),
         input,
     }

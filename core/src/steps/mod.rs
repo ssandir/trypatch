@@ -12,6 +12,9 @@ pub enum Step {
     SendHttpRequest(HttpRequest),
     /// The reply is `null`, once this much time has passed.
     Wait { milliseconds: u128 },
+    /// Connect to the consumer's MCP servers, and close the connections after the last step. The reply has a list of all
+    /// the [`McpTool`]s of each server, by the server's name; log and leave out a server that can't be reached.
+    ConnectMcpServers,
     /// Check each input with the tool's own schema and run the tools, at the same time where possible. The reply is a list
     /// with one [`ToolReply`] for each call, in the same order.
     RunTools { calls: Vec<ToolCall> },
@@ -47,8 +50,21 @@ pub enum HttpReply {
     NoResponse(String),
 }
 
+/// A tool as its MCP server lists it. Properties that aren't here are ignored.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpTool {
+    pub name: String,
+    pub description: Option<String>,
+    pub input_schema: Value,
+}
+
 #[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ToolCall {
+    /// Left out for the consumer's own tool.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mcp_server: Option<String>,
     pub name: String,
     pub input: Value,
 }

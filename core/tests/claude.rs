@@ -251,3 +251,87 @@ fn runs_a_tool_with_an_input_that_has_half_an_emoji() {
     let step = next_step(&mut investigation, Some(reply));
     assert_eq!(step["calls"][0]["input"]["product"], "\u{fffd}", "{step}");
 }
+
+fn mcp_tools(tool_names: &[&str]) -> Value {
+    let tools = tool_names.iter().map(|name| {
+        json!({ "name": name, "description": "Queries.", "inputSchema": { "type": "object" }, "annotations": {} })
+    });
+    tools.collect()
+}
+
+#[test]
+fn offers_the_allowed_tools_of_connected_mcp_servers_and_runs_them() {
+    let mut investigation = start_investigation(json!({
+        "investigationTools": [{ "name": "query", "description": "Queries." }],
+        "mcpServers": [
+            { "name": "orders", "allowedTools": ["query"] },
+            { "name": "logs" },
+            { "name": "unreachable" },
+        ],
+    }));
+    let step = next_step(&mut investigation, None);
+    assert_eq!(step, json!({ "type": "connectMcpServers" }));
+
+    let tools_by_server = json!({
+        "logs": mcp_tools(&["query", "errors.count"]),
+        "orders": mcp_tools(&["query", "delete"]),
+    });
+    let request = next_step(&mut investigation, Some(tools_by_server));
+    let body = sent_body(&request);
+    let tools = body["tools"].as_array().unwrap().iter();
+    let tool_names: Vec<_> = tools.map(|tool| &tool["name"]).collect();
+    assert_eq!(
+        json!(tool_names),
+        json!([
+            "query",
+            "orders__query",
+            "logs__query",
+            "logs__errors_count"
+        ])
+    );
+    assert_eq!(
+        body["tools"][1]["input_schema"],
+        json!({ "type": "object", "properties": {} })
+    );
+
+    let calls_tools = json!([
+        { "type": "tool_use", "id": "a", "name": "logs__errors_count", "input": { "id": 1 } },
+        { "type": "tool_use", "id": "b", "name": "query", "input": {} },
+        { "type": "tool_use", "id": "c", "name": "orders__delete", "input": {} },
+    ]);
+    let calls_tools = reply_with(calls_tools, "tool_use");
+    let step = next_step(&mut investigation, Some(calls_tools));
+    assert_eq!(
+        step["calls"],
+        json!([
+            { "mcpServer": "logs", "name": "errors.count", "input": { "id": 1 } },
+            { "name": "query", "input": {} },
+        ])
+    );
+}
+
+#[test]
+fn fails_when_the_model_couldnt_call_an_mcp_tool_by_its_name() {
+    let long_name = "a".repeat(59);
+    for (tool_name, expected) in [
+        (
+            "query",
+            "The MCP tool logs__query has the same name as another tool",
+        ),
+        (
+            &long_name,
+            &format!(
+                "The MCP tool name logs__{long_name} is longer than 64 characters, so its server needs a shorter name"
+            ),
+        ),
+    ] {
+        let mut investigation = start_investigation(json!({
+            "investigationTools": [{ "name": "logs__query", "description": "Queries." }],
+            "mcpServers": [{ "name": "logs" }],
+        }));
+        next_step(&mut investigation, None);
+        let tools_by_server = json!({ "logs": mcp_tools(&[tool_name]) });
+        let step = next_step(&mut investigation, Some(tools_by_server));
+        assert_eq!(step, json!({ "type": "failed", "message": expected }));
+    }
+}

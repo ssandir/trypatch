@@ -2,7 +2,7 @@
 use crate::conversation::redaction::check_redact_options;
 use crate::json_text;
 use crate::outcome::answer_schema::build_answer_schema;
-use crate::providers::check_requests_can_be_written;
+use crate::providers::{check_requests_can_be_written, is_allowed_in_tool_name};
 use serde::de::Error;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
@@ -25,6 +25,8 @@ pub struct Options {
     pub custom_errors: Vec<CustomError>,
     #[serde(default)]
     pub investigation_tools: Vec<InvestigationTool>,
+    #[serde(default)]
+    pub mcp_servers: Vec<McpServer>,
     #[serde(default)]
     pub result_tools: Vec<ResultTool>,
 }
@@ -160,12 +162,21 @@ pub struct CustomError {
 }
 
 /// A tool the model can call before it answers.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InvestigationTool {
     pub name: String,
     pub description: String,
     pub parameters: Option<Value>,
+}
+
+/// How to connect to the server stays in the language library.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct McpServer {
+    pub name: String,
+    /// `None` allows all the server's tools.
+    pub allowed_tools: Option<Vec<String>>,
 }
 
 /// A tool the model can pick as its answer.
@@ -191,6 +202,9 @@ impl CheckedOptions {
         reject_empty_or_repeated_names("custom error", custom_error_names)?;
         let investigation_tool_names = options.investigation_tools.iter().map(|tool| &tool.name);
         reject_empty_or_repeated_names("investigation tool", investigation_tool_names)?;
+        let mcp_server_names = options.mcp_servers.iter().map(|server| &server.name);
+        reject_empty_or_repeated_names("MCP server", mcp_server_names)?;
+        reject_unusable_mcp_server_names(&options.mcp_servers)?;
         let result_tool_names = options.result_tools.iter().map(|tool| &tool.name);
         reject_empty_or_repeated_names("result tool", result_tool_names)?;
         if let Some(redact_options) = &options.redact_config {
@@ -218,6 +232,18 @@ fn reject_empty_or_repeated_names<'a>(
         }
         if !seen.insert(name) {
             return Err(format!("More than one {kind} is named {name}"));
+        }
+    }
+    Ok(())
+}
+
+/// The model sees the server's name in front of its tools' names.
+fn reject_unusable_mcp_server_names(servers: &[McpServer]) -> Result<(), String> {
+    for McpServer { name, .. } in servers {
+        if !name.chars().all(is_allowed_in_tool_name) {
+            return Err(format!(
+                "The MCP server name {name} can only have the characters a-z, A-Z, 0-9, _ and -"
+            ));
         }
     }
     Ok(())
@@ -273,6 +299,10 @@ mod tests {
             (
                 json!({ "resultTools": [tool, tool] }),
                 "More than one result tool is named list_price",
+            ),
+            (
+                json!({ "mcpServers": [{ "name": "my db" }] }),
+                "The MCP server name my db can only have the characters a-z, A-Z, 0-9, _ and -",
             ),
             (
                 json!({ "redactConfig": { "disable": ["emial"] } }),
