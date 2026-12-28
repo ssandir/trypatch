@@ -3,6 +3,7 @@ mod detectors;
 
 pub use detectors::check_redact_options;
 
+use crate::expressions::convert_to_plain_json;
 use crate::options::RedactOptions;
 use crate::steps::ToolReply;
 use detectors::get_or_compile_detectors;
@@ -32,23 +33,25 @@ impl ConversationRedactor {
 
     pub fn redact_tool_reply(&mut self, reply: ToolReply) -> Result<ToolReply, String> {
         match reply {
-            ToolReply::Output(output) => self.redact_tool_output(output).map(ToolReply::Output),
+            ToolReply::Output(output) => {
+                let text = self.convert_to_redacted_text(output)?;
+                Ok(ToolReply::Output(Value::String(text)))
+            }
             ToolReply::Error(message) => self.redact_text(&message).map(ToolReply::Error),
         }
     }
 
-    /// The output as text, which is how the model sees it. `redact` finds values under names such as `pin`, and
-    /// `redact_str` finds secrets in the names themselves.
-    pub fn redact_tool_output(&mut self, output: Value) -> Result<Value, String> {
-        let Some(vault) = &mut self.vault else {
-            return Ok(output);
-        };
-        let output_text = match vault.redact(&output).map_err(describe_error)? {
-            Value::String(text) => text,
-            redacted => redacted.to_string(),
-        };
-        let redacted_text = vault.redact_str(&output_text).map_err(describe_error)?;
-        Ok(Value::String(redacted_text))
+    /// The data as the model sees it. `redact` finds values under names such as `pin`, and `redact_text` finds secrets in the
+    /// names themselves.
+    pub fn convert_to_redacted_text(&mut self, data: Value) -> Result<String, String> {
+        let mut data = convert_to_plain_json(data);
+        if let Some(vault) = &mut self.vault {
+            data = vault.redact(&data).map_err(describe_error)?;
+        }
+        match data {
+            Value::String(text) => self.redact_text(&text),
+            data => self.redact_text(&data.to_string()),
+        }
     }
 
     /// `encoded_text`, or a placeholder for it when `text` has a redacted value in it. Once a value is encoded,
@@ -120,12 +123,11 @@ mod tests {
             "customer": "the \"big\" one",
             "json": json!({ "customer": "the \"big\" one" }).to_string(),
         });
-        let redacted = redactor.redact_tool_output(output.clone()).unwrap();
-        let redacted = redacted.as_str().unwrap();
+        let redacted = redactor.convert_to_redacted_text(output.clone()).unwrap();
         for secret in ["joe@example.com", "1234", "big"] {
             assert!(!redacted.contains(secret), "{secret} in {redacted}");
         }
-        let redacted = serde_json::from_str(redacted).unwrap();
+        let redacted = serde_json::from_str(&redacted).unwrap();
         assert_eq!(redactor.restore_value(redacted).unwrap(), output);
     }
 

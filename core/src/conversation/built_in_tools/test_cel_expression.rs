@@ -21,7 +21,7 @@ pub enum TestedExpression {
     },
     Builder {
         expression: String,
-        /// A JSON object as text, because OpenAI's strict mode allows no objects with any keys.
+        /// A JSON object as text.
         sample_step_results: Option<String>,
     },
 }

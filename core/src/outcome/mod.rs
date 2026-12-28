@@ -28,7 +28,8 @@ pub enum Outcome {
         tool_name: String,
         input: Map<String, Value>,
     },
-    /// Without a result schema, `result` is a string of JSON.
+    /// Without a result schema, `result` is a string of JSON, which the language library parses. It doesn't fit when it isn't
+    /// valid JSON.
     Result {
         explanation: String,
         result: Value,

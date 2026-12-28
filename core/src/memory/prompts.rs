@@ -21,8 +21,8 @@ Rules:
 - A builder's `outcomeExpression` writes the outcome as a map with quoted keys, e.g. `{"type": "result", "result": {"price": args[0].qty * 2.0}}`."#;
 
 /// Follows the prompt that describes the failed call. `failed_entries` are the ones that accept this call.
-pub fn learning_instructions(failed_entries: &[FailedEntry]) -> Result<String, String> {
-    let failed_entries = describe_failed_entries(failed_entries)?;
+pub fn learning_instructions(failed_entries: &[FailedEntry]) -> String {
+    let failed_entries = describe_failed_entries(failed_entries);
     let instructions = [
         "Other calls may fail the same way. Besides the outcome, write `memory`: a matcher that is true for calls failing the same way as this one, and a builder that produces the right outcome (without `explanation`) for any call the matcher accepts.",
         "Matching calls then get the builder's outcome without an investigation or you, so make the matcher as narrow as the cause: match on what identifies the failure.",
@@ -33,17 +33,17 @@ pub fn learning_instructions(failed_entries: &[FailedEntry]) -> Result<String, S
         CEL_GUIDE,
     ];
     let instructions = instructions.into_iter().filter(|text| !text.is_empty());
-    Ok(instructions.collect::<Vec<_>>().join("\n\n"))
+    instructions.collect::<Vec<_>>().join("\n\n")
 }
 
 /// Follows the prompt that describes the failed call. `step_results` and `outcome` are what the entry's builder gave for
 /// it, already redacted.
 pub fn confirmation_instructions(
     entry: &MemoryEntry,
-    step_results: &Value,
-    outcome: &Value,
+    step_results: &str,
+    outcome: &str,
     failed_entries: &[FailedEntry],
-) -> Result<String, String> {
+) -> String {
     let mut instructions = vec![
         "A remembered matcher accepted this call. Decide whether its builder's outcome is correct for it, instead of investigating from scratch.".to_owned(),
         format!("Matcher: {}", entry.matcher),
@@ -51,30 +51,29 @@ pub fn confirmation_instructions(
     ];
     if !entry.builder.steps.is_empty() {
         instructions.push(format!(
-            "The builder's steps already ran for this call and returned:\n{}",
-            to_text(step_results)
+            "The builder's steps already ran for this call and returned:\n{step_results}"
         ));
     }
     instructions.extend([
-        format!("Builder outcome for this call:\n{}", to_text(outcome)),
+        format!("Builder outcome for this call:\n{outcome}"),
         format!(
             "Remembered at {}, last matched a call at {}. Investigations that agreed with it, including the one that learned it: {}.",
             entry.remembered_at, entry.last_matched_at, entry.confirmations
         ),
         format!(
             "First remembered call, for which the builder is correct:\n{}",
-            describe_call(&entry.first_call)?
+            describe_call(&entry.first_call)
         ),
     ]);
     if !entry.non_matching_calls.is_empty() {
         let mut description = "Calls the matcher must not match, numbered:".to_owned();
         for (index, call_data) in entry.non_matching_calls.iter().enumerate() {
-            description += &format!("\n{}. {}", index + 1, describe_call(call_data)?);
+            description += &format!("\n{}. {}", index + 1, describe_call(call_data));
         }
         instructions.push(description);
     }
     if !failed_entries.is_empty() {
-        instructions.push(describe_failed_entries(failed_entries)?);
+        instructions.push(describe_failed_entries(failed_entries));
     }
     instructions.extend([
         "Answer `confirm` if the builder outcome is correct. Otherwise answer `adjust`: a new matcher that rejects this call if it fails differently, a new builder that produces its correct outcome if it fails the same way, or both; set the one you keep to `null`.".to_owned(),
@@ -82,16 +81,16 @@ pub fn confirmation_instructions(
         test_instruction(),
         CEL_GUIDE.to_owned(),
     ]);
-    Ok(instructions.join("\n\n"))
+    instructions.join("\n\n")
 }
 
 /// Comes before [`learning_instructions`] when the adjusted matcher rejects the call.
 pub const ENTRY_REJECTS_CALL_NOW: &str = "The adjustment is saved, and the memory no longer matches this call. Now investigate this call as a new failure and return its outcome.";
 
 /// Empty when there are none.
-fn describe_failed_entries(failed_entries: &[FailedEntry]) -> Result<String, String> {
+fn describe_failed_entries(failed_entries: &[FailedEntry]) -> String {
     if failed_entries.is_empty() {
-        return Ok(String::new());
+        return String::new();
     }
     let mut description = "Memory written earlier for calls like this one failed and is no longer used. Don't write expressions that fail the same way:".to_owned();
     for failed in failed_entries {
@@ -107,26 +106,20 @@ fn describe_failed_entries(failed_entries: &[FailedEntry]) -> Result<String, Str
             "\n\nMatcher: {}\nBuilder:\n{:#}\nLearned from this call:\n{}\n{failure} for this call:\n{}",
             failed.matcher,
             json!(failed.builder),
-            describe_call(&failed.first_call)?,
-            describe_call(&failed.failed_call)?,
+            describe_call(&failed.first_call),
+            describe_call(&failed.failed_call),
         );
     }
-    Ok(description)
+    description
 }
 
-fn describe_call(call_data: &CallData) -> Result<String, String> {
-    let description = format!("{:#}", call_data.error_and_args_as_plain_json()?);
+fn describe_call(call_data: &CallData) -> String {
+    let description = format!("{:#}", call_data.error_and_args_as_plain_json());
     if description.chars().count() <= SHOWN_CALL_CHARACTERS {
-        return Ok(description);
+        return description;
     }
     let shown: String = description.chars().take(SHOWN_CALL_CHARACTERS).collect();
-    Ok(format!("{shown}... (cut short)"))
-}
-
-/// Redaction already turned values into text.
-fn to_text(redacted: &Value) -> String {
-    let text = redacted.as_str().map(str::to_owned);
-    text.unwrap_or_else(|| redacted.to_string())
+    format!("{shown}... (cut short)")
 }
 
 pub fn expression_retry_prompt(problem: &str) -> String {

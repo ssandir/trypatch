@@ -147,7 +147,7 @@ fn sends_a_schema_claude_cant_enforce_in_the_prompt() {
     assert_eq!(body.get("output_config"), None);
     assert!(body["messages"].to_string().contains("Price by product."));
 
-    let fenced_answer = format!("Here it is:\n```json\n{ANSWER}\n```");
+    let fenced_answer = format!("Here it is for [FR_EMAIL_1]:\n```json\n{ANSWER}\n```");
     let step = next_step(
         &mut investigation,
         Some(claude_reply(&fenced_answer, "end_turn")),
@@ -233,13 +233,15 @@ fn answers_every_tool_call_in_order() {
     ]);
     assert_eq!(step, json!({ "type": "runTools", "calls": possible_calls }));
 
-    let replies = json!([{ "output": { "stock": 4 } }, { "error": "catalog down" }]);
+    let arrives = json!({ "$trypatch": { "timestamp": "2026-12-26T08:00:00Z" } });
+    let output = json!({ "stock": 4, "arrives": arrives });
+    let replies = json!([{ "output": output }, { "error": "catalog down" }]);
     let next_request = next_step(&mut investigation, Some(replies));
     let text = |text: &str| json!([{ "type": "text", "text": text }]);
     assert_eq!(
         sent_body(&next_request)["messages"][2]["content"],
         json!([
-            { "type": "tool_result", "tool_use_id": "a", "content": text("{\"stock\":4}") },
+            { "type": "tool_result", "tool_use_id": "a", "content": text("{\"stock\":4,\"arrives\":\"2026-12-26T08:00:00Z\"}") },
             { "type": "tool_result", "tool_use_id": "b", "content": text("There is no tool named unknown_tool"), "is_error": true },
             { "type": "tool_result", "tool_use_id": "c", "content": text("catalog down"), "is_error": true },
         ])
@@ -575,19 +577,29 @@ fn applies_but_doesnt_store_an_outcome_later_calls_shouldnt_get() {
     let step = next_step(&mut doesnt_fit, Some(json!("The result isn't a number")));
     assert_eq!(step["type"], "applyOutcome");
 
-    let no_retries = json!({ "memory": { "expressionRetries": 0 } });
-    let mut fails_its_check = start_investigation(no_retries);
-    ask_with_empty_memory(&mut fails_its_check);
-    let learned = learning_reply(json!(5), "error.status == 429");
-    next_step(&mut fails_its_check, Some(learned));
-    let step = next_step(&mut fails_its_check, Some(Value::Null));
-    assert_eq!(
-        step["message"],
-        "Memory expressions still fail their check, so this failure isn't remembered: The builder doesn't reproduce \
-        your outcome for the current call; it returned {\"result\":4,\"type\":\"result\"}"
-    );
-    let step = next_step(&mut fails_its_check, Some(Value::Null));
-    assert_eq!(step["type"], "applyOutcome");
+    for (learned, problem) in [
+        (
+            learning_reply(json!(5), "error.status == 429"),
+            "The builder doesn't reproduce your outcome for the current call; it returned \
+            {\"result\":4,\"type\":\"result\"}",
+        ),
+        (
+            learning_reply(json!(4), "error.nope == 1"),
+            "matcher: CEL evaluation failed: No such key: nope",
+        ),
+    ] {
+        let no_retries = json!({ "memory": { "expressionRetries": 0 } });
+        let mut fails_its_check = start_investigation(no_retries);
+        ask_with_empty_memory(&mut fails_its_check);
+        next_step(&mut fails_its_check, Some(learned));
+        let step = next_step(&mut fails_its_check, Some(Value::Null));
+        let message = step["message"].as_str().unwrap();
+        let explained =
+            "Memory expressions still fail their check, so this failure isn't remembered: ";
+        assert_eq!(message.strip_prefix(explained), Some(problem));
+        let step = next_step(&mut fails_its_check, Some(Value::Null));
+        assert_eq!(step["type"], "applyOutcome");
+    }
 }
 
 const DOUBLES_THE_QUANTITY: &str = "{'type': 'result', 'result': args[0].qty * 2.0}";
@@ -684,7 +696,7 @@ fn tries_the_next_entry_when_a_builder_fails() {
     let step = next_step(&mut investigation, Some(stored.clone()));
     assert_eq!(
         step["message"],
-        "A memory entry won't be used anymore, because its builder failed: CEL evaluation failed: No such key: price"
+        "A memory entry won't be used anymore, because its builder failed: outcomeExpression: CEL evaluation failed: No such key: price"
     );
     next_step(&mut investigation, Some(Value::Null));
     let step = next_step(&mut investigation, Some(stored));
@@ -702,7 +714,7 @@ fn tries_the_next_entry_when_a_builder_fails() {
         json!([
             "second",
             "third",
-            "CEL evaluation failed: No such key: price"
+            "outcomeExpression: CEL evaluation failed: No such key: price"
         ])
     );
     let step = next_step(&mut investigation, Some(Value::Null));
@@ -726,7 +738,7 @@ fn shows_the_model_failed_entries_for_the_same_failure() {
     let prompt = prompt.as_str().unwrap();
     assert!(prompt.contains("Its builder failed with \"no price\" for this call:"));
     assert!(
-        prompt.contains("\"placedAt\": \"2026-12-01T08:00:00+00:00\""),
+        prompt.contains("\"placedAt\": \"2026-12-01T08:00:00Z\""),
         "{prompt}"
     );
     assert!(prompt.contains("xxx... (cut short)"));
@@ -814,6 +826,36 @@ fn asks_the_model_about_an_entry_without_enough_confirmations() {
 }
 
 #[test]
+fn shows_the_model_a_date_from_a_step_as_text_but_gives_expressions_the_date() {
+    let look_up = json!({ "name": "look_up", "description": "Looks up an order." });
+    let mut investigation = start_investigation(json!({
+        "memory": {},
+        "investigationTools": [look_up],
+    }));
+    let mut entry = untrusted_entry(
+        "{'type': 'result', 'result': steps.order.placedAt < timing.startedAt ? 1.0 : 2.0}",
+    );
+    entry["builder"]["steps"] = json!([
+        { "type": "toolCall", "name": "order", "toolName": "look_up", "inputExpression": "{}" },
+    ]);
+    let stored = memory_reply(json!([entry]), json!([]));
+    next_step(&mut investigation, None);
+    next_step(&mut investigation, Some(stored.clone()));
+    next_step(&mut investigation, Some(stored.clone()));
+    let placed_at = json!({ "$trypatch": { "timestamp": "2026-12-20T08:00:00Z" } });
+    let output = json!([{ "output": { "placedAt": placed_at } }]);
+    let step = next_step(&mut investigation, Some(output));
+    assert_eq!(step["outcome"]["result"], 1, "{step}");
+
+    next_step(&mut investigation, Some(Value::Null));
+    let request = next_step(&mut investigation, Some(stored));
+    let prompt = &sent_body(&request)["messages"][0]["content"][0]["text"];
+    let prompt = prompt.as_str().unwrap();
+    assert!(prompt.contains(r#"{"order":{"placedAt":"2026-12-20T08:00:00Z"}}"#));
+    assert!(!prompt.contains("$trypatch"));
+}
+
+#[test]
 fn hides_a_secret_a_builder_encoded_from_the_model_but_not_from_its_next_steps() {
     let look_up = json!({ "name": "look_up", "description": "Looks up a customer." });
     let mut investigation = start_investigation(json!({
@@ -883,7 +925,7 @@ fn rejects_an_adjustment_that_breaks_what_the_entry_was_right_about() {
                 Value::Null,
                 Some("{'type': 'result', 'result': args[0].qty == 1.0 ? 2.0 : args[0].price}"),
             ),
-            format!("{cannot_be_used}CEL evaluation failed: No such key: price"),
+            format!("{cannot_be_used}outcomeExpression: CEL evaluation failed: No such key: price"),
         ),
     ] {
         let mut investigation = start_investigation(json!({ "memory": {} }));

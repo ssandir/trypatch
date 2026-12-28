@@ -1,6 +1,6 @@
 //! What the language libraries call. Everything goes in and out as JSON text.
+use crate::checked_options::CheckedOptions;
 use crate::investigation::investigate;
-use crate::options::CheckedOptions;
 use crate::shared::json;
 use crate::steps::stepped_investigation::SteppedInvestigation;
 use serde_json::json;

@@ -90,7 +90,7 @@ impl<'a> Toolset<'a> {
         }
     }
 
-    pub async fn offered_tools(&self) -> Result<&[OfferedTool], String> {
+    pub async fn get_or_connect_offered_tools(&self) -> Result<&[OfferedTool], String> {
         if let Some(offered_tools) = self.offered_tools.get() {
             return Ok(offered_tools);
         }
@@ -101,13 +101,12 @@ impl<'a> Toolset<'a> {
     }
 
     /// One reply for each call, in the same order. A call no tool can run gets an error, so the model can try another.
-    /// A wait ends before the library runs the other calls, so they see what changed in the meantime.
     pub async fn run(
         &self,
         calls: Vec<ModelToolCall>,
         redactor: &mut ConversationRedactor,
     ) -> Result<Vec<ToolReply>, String> {
-        let offered_tools = self.offered_tools().await?;
+        let offered_tools = self.get_or_connect_offered_tools().await?;
         // `None` until the library answers the call.
         let mut replies = Vec::new();
         let mut library_calls = Vec::new();
@@ -130,6 +129,7 @@ impl<'a> Toolset<'a> {
             };
             replies.push(reply);
         }
+        // After the core's own tools, so these calls see what changed during a wait.
         let mut library_replies = Vec::new().into_iter();
         if !library_calls.is_empty() {
             library_replies = self.library.run_tools(library_calls).await?.into_iter();

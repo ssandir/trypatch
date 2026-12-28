@@ -6,7 +6,6 @@ use data_encoding::BASE64;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::sync::Arc;
 
 /// The object `{ "$trypatch": … }` stands for a value JSON doesn't have.
 const NOT_JSON_KEY: &str = "$trypatch";
@@ -31,9 +30,8 @@ pub struct CallData {
 }
 
 impl CallData {
-    /// For the model: dates are text here, as in the first prompt.
-    pub fn error_and_args_as_plain_json(&self) -> Result<Value, String> {
-        to_json(&to_cel(&json!({ "error": self.error, "args": self.args })))
+    pub fn error_and_args_as_plain_json(&self) -> Value {
+        convert_to_plain_json(json!({ "error": self.error, "args": self.args }))
     }
 }
 
@@ -86,6 +84,26 @@ pub fn to_cel(value: &Value) -> cel::Value {
     }
 }
 
+/// For the model: a date or bytes are text here, as in the first prompt. It doesn't go through CEL's values, which would
+/// round a large number, such as an id.
+pub fn convert_to_plain_json(value: Value) -> Value {
+    match value {
+        Value::Array(items) => items.into_iter().map(convert_to_plain_json).collect(),
+        Value::Object(entries) => {
+            let not_json = entries.get(NOT_JSON_KEY).map(NotJson::deserialize);
+            match not_json {
+                Some(Ok(NotJson::Timestamp(time))) => json!(time),
+                Some(Ok(NotJson::Bytes(base64))) => json!(base64),
+                _ => entries
+                    .into_iter()
+                    .map(|(key, entry)| (key, convert_to_plain_json(entry)))
+                    .collect(),
+            }
+        }
+        other => other,
+    }
+}
+
 fn read_not_json(value: &Value) -> Option<cel::Value> {
     match NotJson::deserialize(value).ok()? {
         NotJson::Timestamp(time) => Some(cel::Value::Timestamp(time.into())),
@@ -106,8 +124,24 @@ pub fn to_json(value: &cel::Value) -> Result<Value, String> {
 }
 
 /// The function `parseJson` for expressions, since servers often send JSON as text, such as an HTTP error's body.
-pub fn parse_json(text: Arc<String>) -> Result<cel::Value, ExecutionError> {
-    json::parse(&text)
+pub fn parse_json(text: cel::Value) -> Result<cel::Value, ExecutionError> {
+    json::parse(read_text(&text)?)
         .map(|value: Value| to_cel(&value))
         .map_err(|error| ExecutionError::function_error("parseJson", error))
+}
+
+pub fn read_text(value: &cel::Value) -> Result<&str, ExecutionError> {
+    match value {
+        cel::Value::String(text) => Ok(text),
+        other => Err(unexpected_type(other, "string")),
+    }
+}
+
+/// The library writes the whole value into its own message when a function's parameter has any other type than
+/// [`cel::Value`].
+pub fn unexpected_type(value: &cel::Value, wanted: &str) -> ExecutionError {
+    ExecutionError::UnexpectedType {
+        got: value.type_of().to_string(),
+        want: wanted.to_owned(),
+    }
 }

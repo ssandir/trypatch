@@ -3,10 +3,11 @@ use crate::conversation::built_in_tools::{TEST_CEL_EXPRESSION, built_in_tool_nam
 use crate::conversation::redaction::ConversationRedactor;
 use crate::conversation::tools::Toolset;
 use crate::expressions::{BuilderExpression, CallVariables};
+use crate::outcome::answer_schema::{closed_object_schema, described, text_schema};
 use crate::providers::ModelToolCall;
 use crate::steps::ToolReply;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 /// Every step can keep a large result, or a tool's whole output, until the builder is done.
 const LARGEST_STEP_RESULTS_BYTES: usize = 100_000_000;
@@ -48,7 +49,52 @@ impl StepSource {
     }
 }
 
-enum Step {
+pub fn build_builder_schema(description: &str) -> Value {
+    let name =
+        text_schema("Identifier later expressions read the step's result by, as `steps.<name>`.");
+    let expression_step = described(
+        "Computes a value with CEL.",
+        closed_object_schema([
+            ("type", json!({ "enum": ["expression"] })),
+            ("name", name.clone()),
+            (
+                "expression",
+                text_schema("CEL expression over the call and earlier `steps`."),
+            ),
+        ]),
+    );
+    let tool_call_step = described(
+        "Calls an investigation tool; its result is the step's result.",
+        closed_object_schema([
+            ("type", json!({ "enum": ["toolCall"] })),
+            ("name", name),
+            ("toolName", json!({ "type": "string" })),
+            (
+                "inputExpression",
+                text_schema(
+                    "CEL expression over the call and earlier `steps` that evaluates to the tool's input map.",
+                ),
+            ),
+        ]),
+    );
+    described(
+        description,
+        closed_object_schema([
+            (
+                "steps",
+                json!({ "type": "array", "items": { "anyOf": [expression_step, tool_call_step] } }),
+            ),
+            (
+                "outcomeExpression",
+                text_schema(
+                    "CEL expression over the call and `steps` that evaluates to the outcome, without its explanation.",
+                ),
+            ),
+        ]),
+    )
+}
+
+enum CompiledStep {
     Expression(BuilderExpression),
     ToolCall {
         tool_name: String,
@@ -90,14 +136,14 @@ impl StepResults {
 }
 
 pub struct Builder {
-    named_steps: Vec<(String, Step)>,
+    named_steps: Vec<(String, CompiledStep)>,
     outcome_expression: BuilderExpression,
 }
 
 impl Builder {
     /// The error is written for the model, which gets it back to fix the builder.
     pub fn compile(source: &BuilderSource) -> Result<Self, String> {
-        let mut named_steps: Vec<(String, Step)> = Vec::new();
+        let mut named_steps: Vec<(String, CompiledStep)> = Vec::new();
         for step in &source.steps {
             let name = step.name();
             if !is_identifier(name) {
@@ -115,7 +161,8 @@ impl Builder {
         }
         Ok(Self {
             named_steps,
-            outcome_expression: BuilderExpression::compile(&source.outcome_expression)?,
+            outcome_expression: BuilderExpression::compile(&source.outcome_expression)
+                .map_err(|error| format!("outcomeExpression: {error}"))?,
         })
     }
 
@@ -126,7 +173,7 @@ impl Builder {
     ) -> Result<Option<Value>, String> {
         let mut step_results = StepResults::default();
         for (name, step) in &self.named_steps {
-            let Step::Expression(expression) = step else {
+            let CompiledStep::Expression(expression) = step else {
                 return Ok(None);
             };
             let result = expression
@@ -134,8 +181,7 @@ impl Builder {
                 .and_then(|result| step_results.add(name, result));
             result.map_err(|error| in_step(name, &error))?;
         }
-        self.outcome_expression
-            .evaluate(call_variables, &step_results.by_name)
+        self.evaluate_outcome_expression(call_variables, &step_results)
             .map(Some)
     }
 
@@ -154,8 +200,8 @@ impl Builder {
                 result.map_err(failed)
             };
             let result = match step {
-                Step::Expression(expression) => evaluate(expression)?,
-                Step::ToolCall {
+                CompiledStep::Expression(expression) => evaluate(expression)?,
+                CompiledStep::ToolCall {
                     tool_name,
                     input_expression,
                 } => {
@@ -172,13 +218,22 @@ impl Builder {
             step_results.add(name, result).map_err(failed)?;
         }
         let outcome_without_explanation = self
-            .outcome_expression
-            .evaluate(call_variables, &step_results.by_name)
+            .evaluate_outcome_expression(call_variables, &step_results)
             .map_err(BuildError::BuilderFailed)?;
         Ok(BuilderResult {
             outcome_without_explanation,
             step_results: step_results.by_name,
         })
+    }
+
+    fn evaluate_outcome_expression(
+        &self,
+        call_variables: &CallVariables,
+        step_results: &StepResults,
+    ) -> Result<Value, String> {
+        self.outcome_expression
+            .evaluate(call_variables, &step_results.by_name)
+            .map_err(|error| format!("outcomeExpression: {error}"))
     }
 }
 
@@ -207,10 +262,10 @@ fn is_identifier(name: &str) -> bool {
     !name.is_empty() && !starts_with_digit && name.chars().all(is_allowed)
 }
 
-fn compile_step(step: &StepSource) -> Result<Step, String> {
+fn compile_step(step: &StepSource) -> Result<CompiledStep, String> {
     match step {
         StepSource::Expression { expression, .. } => {
-            BuilderExpression::compile(expression).map(Step::Expression)
+            BuilderExpression::compile(expression).map(CompiledStep::Expression)
         }
         StepSource::ToolCall {
             tool_name,
@@ -222,7 +277,7 @@ fn compile_step(step: &StepSource) -> Result<Step, String> {
                     "{tool_name} only exists while you write memory, so a step can't call it"
                 ));
             }
-            Ok(Step::ToolCall {
+            Ok(CompiledStep::ToolCall {
                 tool_name: tool_name.clone(),
                 input_expression: BuilderExpression::compile(input_expression)?,
             })

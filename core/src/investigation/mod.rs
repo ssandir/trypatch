@@ -1,10 +1,10 @@
 //! One failed call, from the prompt to the applied outcome.
 mod prompt;
 
+use crate::checked_options::CheckedOptions;
 use crate::conversation::Conversation;
 use crate::conversation::tools::Toolset;
 use crate::memory::{DecidedOutcome, Memory};
-use crate::options::CheckedOptions;
 use crate::outcome::{OutcomeSource, parse_answer};
 use crate::steps::stepped_investigation::LanguageLibrary;
 use prompt::{DEFAULT_SYSTEM_PROMPT, FailedCall};

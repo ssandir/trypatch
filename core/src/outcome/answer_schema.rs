@@ -143,6 +143,11 @@ pub fn text_schema(description: &str) -> Value {
     json!({ "type": "string", "description": description })
 }
 
+pub fn described(description: &str, mut schema: Map<String, Value>) -> Value {
+    schema.insert("description".to_owned(), json!(description));
+    Value::Object(schema)
+}
+
 /// References in a consumer's schema would point at the wrong place inside the answer schema.
 fn inline_references(schema: &Value) -> Result<Value, String> {
     let options = unbinder::Options {

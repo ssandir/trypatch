@@ -1,9 +1,11 @@
 //! Stops an expression that creates too much data. The `cel` library limits loop rounds but not memory, and running out of
 //! memory stops the consumer's whole program.
+use super::values::{read_text, unexpected_type};
 use cel::common::ast::{CallExpr, EntryExpr, Expr, operators};
+use cel::common::value::CowVal;
 use cel::extractors::This;
 use cel::parser::Expression;
-use cel::{Context, DeclarationError, ExecutionError, Value};
+use cel::{Context, DeclarationError, ExecutionError, FunctionContext, Value};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -18,18 +20,26 @@ const REPLACE_FIRST: &str = "@replaceFirst";
 const JOIN: &str = "@join";
 const JOIN_WITH_SEPARATOR: &str = "@joinWithSeparator";
 
+type CelFunction = Box<
+    dyn for<'context, 'call> Fn(
+            &mut FunctionContext<'context, 'call>,
+        ) -> Result<CowVal<'context, 'call>, ExecutionError>
+        + Send
+        + Sync,
+>;
+
 /// Changes the expression so that it counts the data it creates. It only works in a context with
 /// [`add_counting_functions`].
-pub fn count_created_data(expression: &mut Expression) {
+pub fn rewrite_to_count_created_data(expression: &mut Expression) {
     match &mut expression.expr {
         Expr::Call(call) => {
             if let Some(target) = &mut call.target {
-                count_created_data(target);
+                rewrite_to_count_created_data(target);
             }
-            call.args.iter_mut().for_each(count_created_data);
+            call.args.iter_mut().for_each(rewrite_to_count_created_data);
             count_created_by_call(expression);
         }
-        Expr::Select(select) => count_created_data(&mut select.operand),
+        Expr::Select(select) => rewrite_to_count_created_data(&mut select.operand),
         Expr::List(list) => list.elements.iter_mut().for_each(count_whole_value),
         Expr::Map(map) => {
             for entry in &mut map.entries {
@@ -40,11 +50,11 @@ pub fn count_created_data(expression: &mut Expression) {
             }
         }
         Expr::Comprehension(comprehension) => {
-            count_created_data(&mut comprehension.iter_range);
-            count_created_data(&mut comprehension.accu_init);
-            count_created_data(&mut comprehension.loop_cond);
-            count_created_data(&mut comprehension.loop_step);
-            count_created_data(&mut comprehension.result);
+            rewrite_to_count_created_data(&mut comprehension.iter_range);
+            count_whole_value(&mut comprehension.accu_init);
+            rewrite_to_count_created_data(&mut comprehension.loop_cond);
+            rewrite_to_count_created_data(&mut comprehension.loop_step);
+            rewrite_to_count_created_data(&mut comprehension.result);
         }
         Expr::Unspecified | Expr::Ident(_) | Expr::Literal(_) | Expr::Struct(_) => {}
     }
@@ -54,8 +64,10 @@ fn count_created_by_call(expression: &mut Expression) {
     let Expr::Call(call) = &mut expression.expr else {
         return;
     };
+    // CEL also finds a function by its name with a dot in front.
+    let function_name = call.func_name.trim_start_matches('.');
     // One call of these can already create too much, so our own versions count before they create anything.
-    let counting_version = match (call.func_name.as_str(), call.args.len()) {
+    let counting_version = match (function_name, call.args.len()) {
         ("replace", 2) => Some(REPLACE_ALL),
         ("replace", 3) => Some(REPLACE_FIRST),
         ("join", 0) => Some(JOIN),
@@ -66,7 +78,7 @@ fn count_created_by_call(expression: &mut Expression) {
         call.func_name = counting_version.to_owned();
         return;
     }
-    let is_named_function = call.func_name.starts_with(char::is_alphabetic);
+    let is_named_function = function_name.starts_with(char::is_alphabetic);
     let adds = call.func_name == operators::ADD && !adds_to_loop_result(call);
     if is_named_function || adds {
         count_result(expression);
@@ -79,9 +91,9 @@ fn adds_to_loop_result(call: &CallExpr) -> bool {
     matches!(first, Some(Expr::Ident(name)) if name.starts_with('@'))
 }
 
-/// A value in a list or map is a copy, even when it's only a variable.
+/// A value in a list, a map or `cel.bind` is a copy, even when it's only a variable.
 fn count_whole_value(expression: &mut Expression) {
-    count_created_data(expression);
+    rewrite_to_count_created_data(expression);
     count_result(expression);
 }
 
@@ -110,9 +122,14 @@ pub fn add_counting_functions(context: &mut Context) -> Result<(), DeclarationEr
         Ok(())
     };
     let count_value = count.clone();
-    context.add_function(COUNT, move |value: Value| {
-        count_value(size_in_bytes(&value)).map(|()| value)
-    })?;
+    let count_and_return: CelFunction = Box::new(move |function_context| {
+        let counted = function_context.args.pop();
+        let counted = counted.ok_or_else(|| function_context.error("no value to count"))?;
+        count_value(size_in_bytes(&Value::try_from(counted.as_ref())?))?;
+        // Not the converted value, because that turns a type such as `string` into text.
+        Ok(counted)
+    });
+    context.add_function(COUNT, count_and_return)?;
 
     let count_replaced = count.clone();
     let replace = move |This(text): This<Value>, from: Value, to: Value, most: usize| {
@@ -128,7 +145,10 @@ pub fn add_counting_functions(context: &mut Context) -> Result<(), DeclarationEr
     )?;
     context.add_function(
         REPLACE_FIRST,
-        move |text: This<Value>, from: Value, to: Value, most: i64| {
+        move |text: This<Value>, from: Value, to: Value, most: Value| {
+            let Value::Int(most) = most else {
+                return Err(unexpected_type(&most, "int"));
+            };
             // A negative number replaces all.
             replace_first(text, from, to, usize::try_from(most).unwrap_or(usize::MAX))
         },
@@ -152,20 +172,6 @@ pub fn add_counting_functions(context: &mut Context) -> Result<(), DeclarationEr
         JOIN_WITH_SEPARATOR,
         move |texts: This<Value>, separator: Value| join(texts, &separator),
     )
-}
-
-fn read_text(value: &Value) -> Result<&str, ExecutionError> {
-    match value {
-        Value::String(text) => Ok(text),
-        other => Err(unexpected_type(other, "string")),
-    }
-}
-
-fn unexpected_type(value: &Value, wanted: &str) -> ExecutionError {
-    ExecutionError::UnexpectedType {
-        got: value.type_of().to_string(),
-        want: wanted.to_owned(),
-    }
 }
 
 /// A value that's in a list twice counts twice, because it's also written twice in the result.

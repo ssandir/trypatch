@@ -63,7 +63,7 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
         env:
-          # The test with broken replies otherwise searches for only a tenth of a second.
+          # The tests with broken input otherwise search for only a tenth of a second each.
           ARBTEST_BUDGET_MS: 30000
 
   test:

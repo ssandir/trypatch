@@ -37,7 +37,7 @@ impl<'a> Conversation<'a> {
         let provider = &options.investigation_provider;
         let mut redactor = ConversationRedactor::new(options.redact_config.as_ref())?;
         let system_prompt = redactor.redact_text(system_prompt)?;
-        let offered_tools = toolset.offered_tools().await?.iter();
+        let offered_tools = toolset.get_or_connect_offered_tools().await?.iter();
         let tool_definitions = offered_tools.map(|tool| &tool.definition);
         let model_message_history =
             ModelMessageHistory::new(provider, &system_prompt, tool_definitions)?;

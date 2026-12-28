@@ -1,7 +1,6 @@
 //! What the model answers when it's asked whether an entry is right for a call: `{ "verdict": … }`.
-use super::builder::BuilderSource;
-use super::learning_answer::{build_builder_schema, described};
-use crate::outcome::answer_schema::{closed_object_schema, text_schema};
+use crate::memory::builder::{BuilderSource, build_builder_schema};
+use crate::outcome::answer_schema::{closed_object_schema, described, text_schema};
 use serde::Deserialize;
 use serde_json::{Value, json};
 

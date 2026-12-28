@@ -1,4 +1,4 @@
-//! Rewrites a JSON Schema with only the keywords Claude enforces, because it rejects a request with any other:
+//! Rewrites a JSON Schema with only keywords Claude enforces, because it rejects a request with most of the others:
 //! <https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules>
 use serde_json::{Map, Value, json};
 

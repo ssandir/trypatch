@@ -164,8 +164,11 @@ impl<'a> ModelMessageHistory<'a> {
             Some(FinishReason::Stop) => {
                 let texts = reply.choice.iter().filter_map(AssistantContent::as_text);
                 let answer_text: String = texts.collect();
-                // Finds the JSON between other text too, which models write when nothing enforces the schema.
-                let answer = json_in_text(&replace_half_characters(&answer_text))
+                let answer_text = replace_half_characters(&answer_text);
+                // Models write text around the JSON when nothing enforces the schema. Every answer is an object, and a `[`
+                // before it can be from a redacted value's placeholder.
+                let json_start = answer_text.find('{').unwrap_or_default();
+                let answer = json_in_text(&answer_text[json_start..])
                     .map_err(|error| format!("The model's answer isn't valid JSON: {error}"))?;
                 self.request
                     .chat_history

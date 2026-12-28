@@ -3,11 +3,11 @@
 mod created_data;
 mod values;
 
-pub use values::{CallData, CallVariables};
+pub use values::{CallData, CallVariables, convert_to_plain_json};
 
 use cel::parser::Expression;
 use cel::{Context, Env, ExecutionError, RuntimeOptions, extensions};
-use created_data::{MOST_CREATED_BYTES, add_counting_functions, count_created_data};
+use created_data::{MOST_CREATED_BYTES, add_counting_functions, rewrite_to_count_created_data};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
@@ -88,7 +88,7 @@ fn compile(source: &str) -> Result<Expression, String> {
         .max_recursion_depth(DEEPEST_NESTING)
         .parse(source)
         .map_err(|error| format!("Invalid CEL expression: {error}"))?;
-    count_created_data(&mut expression);
+    rewrite_to_count_created_data(&mut expression);
     Ok(expression)
 }
 
@@ -157,6 +157,8 @@ mod tests {
             "timing.durationMs > 1000.0",
             "args[0].placedAt == timing.startedAt - duration('2h')",
             "parseJson(error.body).wait == 3",
+            "type(error.body) == string",
+            "type(error.status) != string && type(error.status) in [string, double]",
         ] {
             assert_eq!(accepts(source), Ok(true), "{source}");
         }
@@ -189,6 +191,24 @@ mod tests {
     }
 
     #[test]
+    fn writes_only_dates_and_bytes_as_text_for_the_model() {
+        let not_json = |value: Value| json!({ "$trypatch": value });
+        let value = json!({
+            "placedAt": [not_json(json!({ "timestamp": "2026-12-24T08:00:00Z" }))],
+            "label": not_json(json!({ "bytes": "aGk=" })),
+            "id": 9_007_199_254_740_993_i64,
+            "unknown": not_json(json!({ "color": "red" })),
+        });
+        let expected = json!({
+            "placedAt": ["2026-12-24T08:00:00Z"],
+            "label": "aGk=",
+            "id": 9_007_199_254_740_993_i64,
+            "unknown": not_json(json!({ "color": "red" })),
+        });
+        assert_eq!(convert_to_plain_json(value), expected);
+    }
+
+    #[test]
     fn says_what_is_wrong_without_showing_the_calls_values() {
         for (source, expected) in [
             (
@@ -210,6 +230,14 @@ mod tests {
             (
                 "[error].join() == ''",
                 "CEL evaluation failed: Unexpected type: got 'map', want 'string'",
+            ),
+            (
+                "parseJson(error).wait == 3",
+                "CEL evaluation failed: Unexpected type: got 'map', want 'string'",
+            ),
+            (
+                "'a'.replace('a', 'b', error) == ''",
+                "CEL evaluation failed: Unexpected type: got 'map', want 'int'",
             ),
             (
                 "size(steps) == 0",
@@ -242,6 +270,15 @@ mod tests {
             format!("cel.bind(a, {thousand_letters}, a.split('').join(a).split('').join(a))");
         // `exists` ignores errors as long as another item could still make it true.
         let ignored_error = format!("[1, 2].exists(a, a == 2 || size({growing_replacements}) > 0)");
+        let hundred_thousand_letters = "'a'".to_owned() + &".replace('a', 'aaaaaaaaaa')".repeat(5);
+        let copied_variable = format!(
+            "cel.bind(a, {hundred_thousand_letters}.split(''), {}1{}",
+            "cel.bind(b, a, ".repeat(25),
+            ")".repeat(26)
+        );
+        let dot_before_function = format!(
+            "cel.bind(a, {hundred_thousand_letters}, {thousand_letters}.split('').map(b, size(.string(a))))"
+        );
         for (source, expected) in [
             (nested, "Recursion limit of 33 exceeded"),
             (too_many_rounds, "iteration budget of 20000 exceeded"),
@@ -252,6 +289,8 @@ mod tests {
             (doubled("[a, a]"), "creates more than 20000000 bytes"),
             (long_separator, "creates more than 20000000 bytes"),
             (ignored_error, "creates more than 20000000 bytes"),
+            (copied_variable, "creates more than 20000000 bytes"),
+            (dot_before_function, "creates more than 20000000 bytes"),
         ] {
             let error = build(&source).unwrap_err();
             assert!(error.contains(expected), "{error}");
