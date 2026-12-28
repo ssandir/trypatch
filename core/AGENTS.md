@@ -19,7 +19,7 @@ cargo fmt
 - `conversation::redaction` replaces what flare-redact finds in the prompts and in tool replies. Tool definitions and schemas are sent as they are, because the model has to use their exact names.
 - `expressions` runs the CEL expressions the model writes, so it treats them as hostile: it limits their length, nesting, loop rounds, result and the data they create. The `cel` library has no limit for the last one, so `expressions::created_data` changes the parsed expression to count it.
 - `memory` stores its entries as one text, which the library keeps in the consumer's store, or in a map of its own without one. `memory::entries` is the only writer.
-- The language libraries write a value JSON doesn't have, such as a date, as `{ "$trypatch": … }`. `expressions::values` lists them, gives expressions the real value and the model a text.
+- The language libraries write a value JSON doesn't have, such as a date, as `{ "$trypatch": … }`. `expressions::values` lists them, gives expressions the real value and the model a text. A whole number that needs more than 64 bits has to be written as text, because the core would round it.
 - Consumers' schemas are only shown to the model. Checking a value with them, running tools and creating errors is the language library's work.
 - Options have the names of the JavaScript library's. Error messages don't name options, because each language spells them its own way.
 

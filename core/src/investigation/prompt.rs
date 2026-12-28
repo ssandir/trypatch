@@ -27,6 +27,8 @@ pub struct FailedCall {
     deployed_commit: Option<String>,
     /// Only when the consumer allows sending it.
     source_code: Option<String>,
+    /// What the model should know about the source code, such as that it may be minified.
+    source_code_note: Option<String>,
     arguments: String,
     error: String,
     /// The same arguments and error for the expressions memory uses, needed only when memory is on.
@@ -37,6 +39,7 @@ pub struct FailedCall {
 #[serde(deny_unknown_fields)]
 struct FailedCallData {
     error: Value,
+    /// An array, or an object by parameter name when the language has named arguments.
     args: Value,
 }
 
@@ -86,9 +89,11 @@ impl FailedCall {
             lines.push(format!("Deployed commit: {commit}"));
         }
         if let Some(source_code) = &self.source_code {
-            lines.push(format!(
-                "Source code (as loaded at runtime, so it may be compiled or minified):\n{source_code}"
-            ));
+            let heading = match &self.source_code_note {
+                Some(note) => format!("Source code ({note})"),
+                None => "Source code".to_owned(),
+            };
+            lines.push(format!("{heading}:\n{source_code}"));
         }
         lines.push(format!("Arguments: {}", self.arguments));
         lines.push(format!("Error:\n{}", self.error));
@@ -126,12 +131,13 @@ mod tests {
                 "repository": "https://github.com/acme/api",
                 "deployedCommit": "abc123",
                 "sourceCode": "getQuote(order) {}",
+                "sourceCodeNote": "it may be minified",
             })),
             "TypeScript method: PricingService.getQuote\n\
             Call started at 2026-12-24T10:00:00.000Z and failed after 12 ms\n\
             Repository: https://github.com/acme/api\n\
             Deployed commit: abc123\n\
-            Source code (as loaded at runtime, so it may be compiled or minified):\n\
+            Source code (it may be minified):\n\
             getQuote(order) {}\n\
             Arguments: [{ qty: 3 }]\n\
             Error:\n\

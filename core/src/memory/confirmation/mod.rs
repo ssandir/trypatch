@@ -25,8 +25,13 @@ impl Memory<'_> {
         let redactor = &mut conversation.redactor;
         let step_results = redactor.convert_to_redacted_text(json!(built.step_results))?;
         let outcome = redactor.convert_to_redacted_text(json!(built.outcome))?;
-        let instructions =
-            confirmation_instructions(&entry, &step_results, &outcome, &failed_entries);
+        let instructions = confirmation_instructions(
+            &self.call_data,
+            &entry,
+            &step_results,
+            &outcome,
+            &failed_entries,
+        );
         let user_prompt = format!("{user_prompt}\n\n{instructions}");
         let answer = conversation
             .ask_model(&user_prompt, &build_confirmation_schema())

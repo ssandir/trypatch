@@ -128,14 +128,18 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn call_variables() -> CallVariables {
-        CallVariables::new(&CallData {
+    fn call_data() -> CallData {
+        CallData {
             function_name: "PricingService.getQuote".to_owned(),
             error: json!({ "name": "HttpError", "status": 429, "body": "{\"wait\": 3}", "code": null }),
             args: json!([{ "qty": 3, "placedAt": { "$trypatch": { "timestamp": "2026-12-24T08:00:00Z" } } }]),
             started_at: "2026-12-24T10:00:00Z".parse().unwrap(),
             duration_ms: 1_200.0,
-        })
+        }
+    }
+
+    fn call_variables() -> CallVariables {
+        CallVariables::new(&call_data())
     }
 
     fn build(source: &str) -> Result<Value, String> {
@@ -185,6 +189,31 @@ mod tests {
                 "timing.startedAt + duration('1h')",
                 json!("2026-12-24T11:00:00+00:00"),
             ),
+        ] {
+            assert_eq!(build(source), Ok(expected), "{source}");
+        }
+    }
+
+    #[test]
+    fn keeps_whole_numbers_that_a_double_would_round() {
+        let ids = json!({
+            "id": 9_007_199_254_740_993_i64,
+            "negativeId": -9_007_199_254_740_993_i64,
+            "largestId": u64::MAX,
+        });
+        let call_variables = CallVariables::new(&CallData {
+            args: json!([ids]),
+            ..call_data()
+        });
+        let build = |source: &str| {
+            BuilderExpression::compile(source)?.evaluate(&call_variables, &Map::new())
+        };
+        assert_eq!(build("args[0]"), Ok(ids));
+        for (source, expected) in [
+            ("args[0].id == 9007199254740993", json!(true)),
+            ("args[0].id == 9007199254740992", json!(false)),
+            ("string(args[0].id)", json!("9007199254740993")),
+            ("double(args[0].id) / 2.0 > 1.0", json!(true)),
         ] {
             assert_eq!(build(source), Ok(expected), "{source}");
         }

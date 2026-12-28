@@ -49,9 +49,11 @@ pub fn write_whole_numbers_as_integers(value: Value) -> Value {
     }
 }
 
+/// A double rounds some of the whole numbers above this one.
+pub const LARGEST_EXACT_INTEGER: u64 = 9_007_199_254_740_991;
+
 fn is_exact_whole_number(float: f64) -> bool {
-    const LARGEST_EXACT_INTEGER: f64 = 9_007_199_254_740_991.0;
-    float.fract() == 0.0 && float.abs() <= LARGEST_EXACT_INTEGER
+    float.fract() == 0.0 && float.abs() <= LARGEST_EXACT_INTEGER as f64
 }
 
 #[cfg(test)]

@@ -1,10 +1,10 @@
 //! Turns JSON into the values expressions compute with, and their results back into JSON.
-use crate::shared::json::{self, write_whole_numbers_as_integers};
+use crate::shared::json::{self, LARGEST_EXACT_INTEGER, write_whole_numbers_as_integers};
 use cel::{Context, ExecutionError};
 use chrono::{DateTime, Utc};
 use data_encoding::BASE64;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Number, Value, json};
 use std::collections::HashMap;
 
 /// The object `{ "$trypatch": … }` stands for a value JSON doesn't have.
@@ -63,12 +63,11 @@ impl CallVariables {
     }
 }
 
-/// Every number becomes a double: CEL can't multiply an integer with a double, and JSON doesn't say which one 3 is.
 pub fn to_cel(value: &Value) -> cel::Value {
     match value {
         Value::Null => cel::Value::Null,
         Value::Bool(boolean) => (*boolean).into(),
-        Value::Number(number) => number.as_f64().into(),
+        Value::Number(number) => number_to_cel(number),
         Value::String(text) => text.as_str().into(),
         Value::Array(items) => items.iter().map(to_cel).collect::<Vec<_>>().into(),
         Value::Object(entries) => {
@@ -84,8 +83,17 @@ pub fn to_cel(value: &Value) -> cel::Value {
     }
 }
 
-/// For the model: a date or bytes are text here, as in the first prompt. It doesn't go through CEL's values, which would
-/// round a large number, such as an id.
+/// 3 becomes a double too, because JSON doesn't say which one it is and CEL can't multiply an integer with a double. Only
+/// whole numbers that a double could round, such as long ids, stay integers.
+fn number_to_cel(number: &Number) -> cel::Value {
+    match (number.as_i64(), number.as_u64()) {
+        (Some(integer), _) if integer.unsigned_abs() > LARGEST_EXACT_INTEGER => integer.into(),
+        (None, Some(integer)) => integer.into(),
+        _ => number.as_f64().into(),
+    }
+}
+
+/// For the model: a date or bytes are text here, as in the first prompt.
 pub fn convert_to_plain_json(value: Value) -> Value {
     match value {
         Value::Array(items) => items.into_iter().map(convert_to_plain_json).collect(),

@@ -18,7 +18,7 @@ impl Memory<'_> {
         user_prompt: &str,
     ) -> Result<DecidedOutcome, String> {
         let failed_entries = self.entries.find_failed(&self.call_variables).await?;
-        let learning_instructions = learning_instructions(&failed_entries);
+        let learning_instructions = learning_instructions(&self.call_data, &failed_entries);
         let user_prompt = format!("{user_prompt}\n\n{learning_instructions}");
         let LearningAnswer { outcome, memory } =
             self.ask_to_learn(conversation, &user_prompt).await?;
