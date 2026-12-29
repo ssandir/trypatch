@@ -51,6 +51,8 @@ async def run_steps(
                 case "log":
                     logger.warning("%s", step["message"])
                     reply = None
+                case "connectMcpServers":
+                    reply = await tool_runner.connect_mcp_servers()
                 case "runTools":
                     reply = await tool_runner.run_all(step["calls"])
                 case "readMemory":

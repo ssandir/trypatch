@@ -8,6 +8,7 @@ from .._core import DecoratedFunction
 from ..errors import TrypatchConfigError
 from .ai_investigation import AiInvestigation, Claude, OpenAi, OpenAiCompatible
 from .custom_errors import CustomErrorFactory
+from .mcp_servers import McpServer
 from .tools import Tool
 
 PROVIDER_NAMES = {Claude: "claude", OpenAi: "openai", OpenAiCompatible: "openai-compatible"}
@@ -28,6 +29,7 @@ def create_core_function(
         "investigationBehavior": behavior,
         "resultSchema": None if result_type is None else result_type.json_schema(),
         "investigationTools": _describe_tools(ai_investigation.investigation_tools),
+        "mcpServers": [_describe_mcp_server(server) for server in ai_investigation.mcp_servers],
         "resultTools": _describe_tools(ai_investigation.result_tools),
         "customErrors": [_describe_custom_error(custom_error) for custom_error in custom_errors],
         "memory": ai_investigation.memory and _convert_to_core_names(ai_investigation.memory),
@@ -44,6 +46,13 @@ def _describe_tools(tools: Sequence[Tool[..., Any]]) -> list[dict[str, object]]:
         {"name": tool.name, "description": tool.description, "parameters": tool.parameters_type.json_schema()}
         for tool in tools
     ]
+
+
+def _describe_mcp_server(server: McpServer) -> dict[str, object]:
+    return {
+        "name": server.name,
+        "allowedTools": None if server.allowed_tools is None else list(server.allowed_tools),
+    }
 
 
 def _describe_custom_error(custom_error: CustomErrorFactory) -> dict[str, object]:

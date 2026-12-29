@@ -24,6 +24,7 @@ from .options.ai_investigation import (
 )
 from .options.custom_errors import CustomError
 from .options.custom_investigation import CustomInvestigation
+from .options.mcp_servers import McpServer
 from .options.memory import InvestigationMemory, InvestigationMemoryStore
 from .options.resolved_outcome import OutcomeSource, ResolvedOutcome
 from .options.tools import Tool, tool
@@ -40,6 +41,7 @@ __all__ = [
     "InvestigationMemory",
     "InvestigationMemoryStore",
     "InvestigationProvider",
+    "McpServer",
     "OpenAi",
     "OpenAiCompatible",
     "OutcomeSource",

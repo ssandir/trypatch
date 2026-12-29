@@ -2,7 +2,7 @@ import dataclasses
 import inspect
 import logging
 from collections.abc import Callable
-from contextlib import AbstractAsyncContextManager, AbstractContextManager
+from contextlib import AbstractAsyncContextManager, AbstractContextManager, nullcontext
 from types import FunctionType
 from typing import Any
 
@@ -90,10 +90,12 @@ class AiInvestigator:
             user_prompt=behavior.prompt(sanitized_call) if callable(behavior.prompt) else behavior.prompt,
         )
         investigation = core_function.start_investigation(core_json)
-        tool_runner = ToolRunner(self._options, runtime, sanitized_call)
-        outcome = await run_steps(
-            investigation, runtime, tool_runner, self._memory_storage, outcome_applier, self._options.limiter
-        )
+        # Only when needed, because a sync function starts a thread for them.
+        async with runtime.open_mcp_connections() if self._options.mcp_servers else nullcontext() as mcp_connections:
+            tool_runner = ToolRunner(self._options, runtime, sanitized_call, mcp_connections)
+            outcome = await run_steps(
+                investigation, runtime, tool_runner, self._memory_storage, outcome_applier, self._options.limiter
+            )
         if self._options.on_ai_investigation_end is not None:
             await runtime.call(self._options.on_ai_investigation_end, failed_call, outcome)
         if outcome.error is not None:
@@ -130,6 +132,7 @@ def _list_passed_functions(options: AiInvestigation) -> dict[str, Callable[..., 
     store = None if options.memory is None else options.memory.store
     return {
         **{f"tool {tool.name}": tool.function for tool in (*options.investigation_tools, *options.result_tools)},
+        **{f"connect of the MCP server {server.name}": server.connect for server in options.mcp_servers},
         "get of its memory store": None if store is None else store.get,
         "set of its memory store": None if store is None else store.set,
         "on_ai_investigation_end": options.on_ai_investigation_end,

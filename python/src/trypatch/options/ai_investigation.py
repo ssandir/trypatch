@@ -8,6 +8,7 @@ import httpx2
 from ..failed_call.call import FailedCall
 from .core_names import CORE_NAMES
 from .custom_errors import CustomError
+from .mcp_servers import McpServer
 from .memory import InvestigationMemory
 from .resolved_outcome import ResolvedOutcome
 from .tools import Tool
@@ -127,6 +128,7 @@ class AiInvestigation:
     investigation_behavior: InvestigationBehavior = field(default_factory=InvestigationBehavior)
     investigation_tools: Sequence[Tool[..., Any]] = ()
     """The AI can call them before it answers, so they should only read."""
+    mcp_servers: Sequence[McpServer] = ()
     result_tools: Sequence[Tool[..., Any]] = ()
     """The AI can choose one as its answer, and the caller gets what it returns."""
     custom_errors: Sequence[CustomError] = ()

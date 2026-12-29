@@ -8,6 +8,7 @@ dependencies = [
     "aiologic>=0.17",
     "anyio>=4.15",
     "httpx2>=2.18",
+    "mcp>=2.4",
     "pydantic>=2.12",
 ]
 

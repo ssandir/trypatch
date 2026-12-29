@@ -1,5 +1,6 @@
 """How an investigation waits: it blocks the thread for a sync function, and awaits for an async one."""
 
+import concurrent.futures
 import functools
 import inspect
 import time
@@ -11,9 +12,11 @@ from typing import Any, Protocol
 import anyio
 import anyio.to_thread
 import httpx2
+from anyio.from_thread import BlockingPortal, start_blocking_portal
 
 from ..errors import TrypatchLimitedError, TrypatchTimeoutError
 from .investigation_limiter import InvestigationLimiter
+from .mcp_connections import McpConnections
 
 
 @dataclass(frozen=True)
@@ -49,6 +52,14 @@ class Runtime(Protocol):
 
     async def run_all[Returned](self, coroutines: Iterable[Coroutine[Any, Any, Returned]]) -> list[Returned]: ...
 
+    def open_mcp_connections(self) -> AbstractAsyncContextManager[McpConnections]: ...
+
+    async def call_in_event_loop[**Params, Returned](
+        self, function: Callable[Params, Coroutine[Any, Any, Returned]], /, *args: Params.args, **kwargs: Params.kwargs
+    ) -> Returned:
+        """Calls a method of the open MCP connections."""
+        ...
+
 
 class DeadlinePassed(BaseException):
     """Stops everything up to where the deadline was set. Not an `Exception`, so that nothing in between takes it for a
@@ -62,6 +73,7 @@ class SyncRuntime:
     def __init__(self, http_client: httpx2.Client | None) -> None:
         self._http_client = http_client
         self._deadline_monotonic_seconds: float | None = None
+        self._mcp_event_loop: BlockingPortal | None = None
 
     @asynccontextmanager
     async def limit_time(self, milliseconds: int | None, limited: str) -> AsyncGenerator[None]:
@@ -146,6 +158,28 @@ class SyncRuntime:
         # One after another, because the tools of a sync function may not expect to run in other threads.
         return [await coroutine for coroutine in coroutines]
 
+    @asynccontextmanager
+    async def open_mcp_connections(self) -> AsyncGenerator[McpConnections]:
+        # In a thread, because the `mcp` library needs an event loop, and the function's own thread may already run one.
+        with (
+            start_blocking_portal() as self._mcp_event_loop,
+            self._mcp_event_loop.wrap_async_context_manager(McpConnections()) as mcp_connections,
+        ):
+            yield mcp_connections
+
+    async def call_in_event_loop[**Params, Returned](
+        self, function: Callable[Params, Coroutine[Any, Any, Returned]], /, *args: Params.args, **kwargs: Params.kwargs
+    ) -> Returned:
+        if self._mcp_event_loop is None:
+            raise RuntimeError("There are no open MCP connections")
+        call = self._mcp_event_loop.start_task_soon(functools.partial(function, *args, **kwargs))
+        concurrent.futures.wait([call], timeout=self._get_seconds_left())
+        if not call.done():
+            call.cancel()
+        self._raise_if_deadline_passed()
+        returned: Returned = call.result()
+        return returned
+
 
 class AsyncRuntime:
     """Stops when the consumer cancels the task, or at a deadline. A sync function that already runs in a thread can't be
@@ -199,6 +233,14 @@ class AsyncRuntime:
 
     async def run_all[Returned](self, coroutines: Iterable[Coroutine[Any, Any, Returned]]) -> list[Returned]:
         return list(await anyio.gather(*coroutines))
+
+    def open_mcp_connections(self) -> AbstractAsyncContextManager[McpConnections]:
+        return McpConnections()
+
+    async def call_in_event_loop[**Params, Returned](
+        self, function: Callable[Params, Coroutine[Any, Any, Returned]], /, *args: Params.args, **kwargs: Params.kwargs
+    ) -> Returned:
+        return await function(*args, **kwargs)
 
 
 def _create_timeout_error(milliseconds: int, limited: str) -> TrypatchTimeoutError:
