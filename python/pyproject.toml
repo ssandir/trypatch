@@ -5,6 +5,7 @@ description = "Recovers failed function calls at runtime"
 license = "Apache-2.0"
 requires-python = ">=3.12"
 dependencies = [
+    "aiologic>=0.17",
     "anyio>=4.15",
     "httpx2>=2.18",
     "pydantic>=2.12",

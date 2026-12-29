@@ -11,6 +11,10 @@ class TrypatchTimeoutError(Exception):
     """The investigation or a tool ran past its `timeout_ms`."""
 
 
+class TrypatchLimitedError(Exception):
+    """A limiter had no free slot. Raise it in your own limiter to skip an investigation."""
+
+
 class TrypatchCannotDetermineError(Exception):
     """The AI had too little information to work out a correct return value."""
 

@@ -2,6 +2,7 @@ import dataclasses
 import inspect
 import logging
 from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager, AbstractContextManager
 from types import FunctionType
 from typing import Any
 
@@ -35,6 +36,7 @@ class AiInvestigator:
         self._options = options
         self._is_async = inspect.iscoroutinefunction(function)
         _check_http_client(function, options, is_async=self._is_async)
+        _check_limiter(function, options, is_async=self._is_async)
         if not self._is_async:
             reject_async_functions(function, _list_passed_functions(options))
         self._memory_storage = MemoryStorage(options.memory)
@@ -80,7 +82,9 @@ class AiInvestigator:
         )
         investigation = core_function.start_investigation(core_json)
         tool_runner = ToolRunner(self._options, runtime, sanitized_call)
-        outcome = await run_steps(investigation, runtime, tool_runner, self._memory_storage, outcome_applier)
+        outcome = await run_steps(
+            investigation, runtime, tool_runner, self._memory_storage, outcome_applier, self._options.limiter
+        )
         if self._options.on_ai_investigation_end is not None:
             await runtime.call(self._options.on_ai_investigation_end, failed_call, outcome)
         return outcome
@@ -92,6 +96,15 @@ def _check_http_client(function: FunctionType, options: AiInvestigation, *, is_a
         raise TrypatchConfigError(
             f"{function.__qualname__} is {'an async' if is_async else 'a sync'} function, so http_client has to be an "
             f"httpx2.{'AsyncClient' if is_async else 'Client'}"
+        )
+
+
+def _check_limiter(function: FunctionType, options: AiInvestigation, *, is_async: bool) -> None:
+    usable_limiter = AbstractAsyncContextManager if is_async else AbstractContextManager
+    if options.limiter is not None and not isinstance(options.limiter, usable_limiter):
+        raise TrypatchConfigError(
+            f"{function.__qualname__} is {'an async' if is_async else 'a sync'} function, so its limiter has to work with "
+            f"`{'async with' if is_async else 'with'}`"
         )
 
 

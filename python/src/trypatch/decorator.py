@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from types import FunctionType
 from typing import Any
 
-from .errors import TrypatchConfigError, TrypatchFatalError
+from .errors import TrypatchConfigError, TrypatchFatalError, TrypatchLimitedError
 from .failed_call.call import DeployContext, FailedCall, read_failed_call
 from .investigation.ai_investigator import AiInvestigator
 from .investigation.runtimes import AsyncRuntime, SyncRuntime, run_without_event_loop
@@ -150,6 +150,13 @@ class CallRecoverer:
                 outcome = await self.investigator.investigate(failed_call, runtime)
         except TrypatchFatalError:
             raise
+        except TrypatchLimitedError as limited_error:
+            logger.warning(
+                "Investigation of %s skipped, raising the original error: %s",
+                self._function.__qualname__,
+                limited_error,
+            )
+            return None
         except Exception as investigation_error:  # noqa: BLE001 - whatever goes wrong here, the caller gets the original error.
             self._log_failure(investigation_error)
             return None

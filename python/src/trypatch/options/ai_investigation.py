@@ -1,4 +1,5 @@
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager, AbstractContextManager
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -131,6 +132,9 @@ class AiInvestigation:
     custom_errors: Sequence[CustomError] = ()
     memory: InvestigationMemory | None = None
     """Off by default."""
+    limiter: AbstractContextManager[object] | AbstractAsyncContextManager[object] | None = None
+    """An `InvestigationLimiter`, or your own that investigations enter with `with`, or `async with` for an async function,
+    while they ask the AI. It's entered many times, so it can't be the result of a `@contextmanager` function."""
     redact_config: RedactConfig | Literal[False] = field(default_factory=RedactConfig)
     """`False` sends everything as it is."""
     on_ai_investigation_end: Callable[[FailedCall, ResolvedOutcome], object] | None = None

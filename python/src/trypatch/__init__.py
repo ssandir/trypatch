@@ -5,11 +5,13 @@ from .errors import (
     TrypatchCannotDetermineError,
     TrypatchConfigError,
     TrypatchFatalError,
+    TrypatchLimitedError,
     TrypatchNoApplicableOutcomeError,
     TrypatchTimeoutError,
     TrypatchUncertainResultError,
 )
 from .failed_call.call import DeployContext, FailedCall
+from .investigation.investigation_limiter import InvestigationLimiter
 from .options.ai_investigation import (
     AiInvestigation,
     Claude,
@@ -32,6 +34,7 @@ __all__ = [
     "DeployContext",
     "FailedCall",
     "InvestigationBehavior",
+    "InvestigationLimiter",
     "InvestigationMemory",
     "InvestigationMemoryStore",
     "InvestigationProvider",
@@ -45,6 +48,7 @@ __all__ = [
     "TrypatchCannotDetermineError",
     "TrypatchConfigError",
     "TrypatchFatalError",
+    "TrypatchLimitedError",
     "TrypatchNoApplicableOutcomeError",
     "TrypatchTimeoutError",
     "TrypatchUncertainResultError",

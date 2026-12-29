@@ -22,6 +22,7 @@ uv run ruff format
 - Callbacks get the original `FailedCall`. The prompt, memory and `read_call_context` get a copy after `sanitize_args`, so anything else that shows the call to the AI has to use that copy too.
 - Everything that can take long goes through a `Runtime` method, because that's where the time limits are. An async one is stopped by the event loop. A sync one only checks the time after each such method, and raises `DeadlinePassed`, which isn't an `Exception`, so nothing in between takes it for a failed tool.
 - For an async function, every sync function the consumer passes (tools, callbacks, a memory store) runs in a thread through `Runtime.call`, because it could block the event loop.
+- `run_steps` holds the limiter's slot in an `AsyncExitStack`, so it's given back however the investigation ends. A sync `with limiter` can't be told how much of `timeout_ms` is left, so `SyncRuntime` uses `InvestigationLimiter.wait_at_most` instead, and waits for a consumer's own limiter without a time limit.
 - Async code uses `anyio` instead of `asyncio`, so that async functions also work on Trio.
 - An investigation tool's error always goes back to the AI. A result tool can end the call with `TrypatchFatalError` or a custom error that propagates, and a callback with `TrypatchFatalError`.
 - `src/trypatch/options/` has what consumers write. Options have the names of the JavaScript library's in snake_case, and Pydantic writes them in the core's camelCase.

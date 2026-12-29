@@ -185,8 +185,8 @@ def test_shared_case(case: dict[str, Any], event_loop: str | None, service_name:
         check_outcome(outcomes, call["expected"])
     assert len(provider.requests) == case["expected"]["providerRequests"]
     tool_runs, expected_tool_runs = tools.runs, case["expected"]["toolRuns"]
-    if event_loop == "trio":
-        # Trio starts the tools the AI calls at once in a random order.
+    if event_loop is not None:
+        # An async function runs the tools the AI calls at once in several threads, so in any order.
         tool_runs, expected_tool_runs = sorted(tool_runs, key=json.dumps), sorted(expected_tool_runs, key=json.dumps)
     assert tool_runs == expected_tool_runs
     for hidden_text in case["expected"].get("neverSentToProvider", []):

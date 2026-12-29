@@ -4,7 +4,7 @@ import functools
 import inspect
 import time
 from collections.abc import AsyncGenerator, Callable, Coroutine, Iterable
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from contextlib import AbstractAsyncContextManager, AbstractContextManager, asynccontextmanager
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -12,7 +12,8 @@ import anyio
 import anyio.to_thread
 import httpx2
 
-from ..errors import TrypatchTimeoutError
+from ..errors import TrypatchLimitedError, TrypatchTimeoutError
+from .investigation_limiter import InvestigationLimiter
 
 
 @dataclass(frozen=True)
@@ -40,6 +41,8 @@ class Runtime(Protocol):
     async def send_http_request(self, request: HttpRequest) -> HttpResponse: ...
 
     async def wait(self, milliseconds: int) -> None: ...
+
+    def hold_limiter_slot(self, limiter: Any) -> AbstractAsyncContextManager[None]: ...
 
     async def call(self, function: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Any:
         """Calls a function of the consumer."""
@@ -113,6 +116,21 @@ class SyncRuntime:
         time.sleep(seconds if seconds_left is None else min(seconds, seconds_left))  # noqa: ASYNC251 - blocking is what this runtime is for.
         self._raise_if_deadline_passed()
 
+    @asynccontextmanager
+    async def hold_limiter_slot(
+        self, limiter: InvestigationLimiter | AbstractContextManager[object]
+    ) -> AsyncGenerator[None]:
+        seconds_left = self._get_seconds_left()
+        if isinstance(limiter, InvestigationLimiter) and seconds_left is not None:
+            limiter = limiter.wait_at_most(seconds_left)
+        try:
+            with limiter:
+                self._raise_if_deadline_passed()
+                yield
+        except TrypatchLimitedError:
+            self._raise_if_deadline_passed()
+            raise
+
     async def call(self, function: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Any:
         returned = function(*args, **kwargs)
         if inspect.isawaitable(returned):
@@ -161,6 +179,16 @@ class AsyncRuntime:
 
     async def wait(self, milliseconds: int) -> None:
         await anyio.sleep(milliseconds / 1000)
+
+    @asynccontextmanager
+    async def hold_limiter_slot(self, limiter: AbstractAsyncContextManager[object]) -> AsyncGenerator[None]:
+        await limiter.__aenter__()
+        try:
+            yield
+        finally:
+            # Otherwise a cancelled call couldn't await anything here, and the slot would stay taken.
+            with anyio.CancelScope(shield=True):
+                await limiter.__aexit__(None, None, None)
 
     async def call(self, function: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Any:
         if inspect.iscoroutinefunction(function):
