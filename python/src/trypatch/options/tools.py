@@ -1,7 +1,7 @@
 import inspect
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from types import FunctionType, MethodType
 from typing import Any, overload
@@ -9,6 +9,7 @@ from typing import Any, overload
 import pydantic
 
 from ..errors import TrypatchConfigError
+from .checks import check_timeout
 from .described_types import describe_parameters
 
 
@@ -21,6 +22,7 @@ class Tool[**Params, Returned]:
     function: Callable[Params, Returned]
     is_async: bool
     parameters_type: pydantic.TypeAdapter[dict[str, Any]]
+    timeout_ms: int | None
 
     def __call__(self, *args: Params.args, **kwargs: Params.kwargs) -> Returned:
         return self.function(*args, **kwargs)
@@ -35,8 +37,22 @@ def tool[**Params, Returned](function: Callable[Params, Returned], /) -> Tool[Pa
 def tool[**Params, Returned](
     *, name: str | None = None, description: str | None = None
 ) -> Callable[[Callable[Params, Returned]], Tool[Params, Returned]]: ...
-def tool(function: Any = None, /, *, name: str | None = None, description: str | None = None) -> Any:
-    """Lets the AI call a function. It sees the function's name, docstring and parameters with their types."""
+@overload
+def tool[**Params, Returned](
+    *, name: str | None = None, description: str | None = None, timeout_ms: int
+) -> Callable[[Callable[Params, Coroutine[Any, Any, Returned]]], Tool[Params, Coroutine[Any, Any, Returned]]]: ...
+def tool(
+    function: Any = None,
+    /,
+    *,
+    name: str | None = None,
+    description: str | None = None,
+    timeout_ms: int | None = None,
+) -> Any:
+    """Lets the AI call a function. It sees the function's name, docstring and parameters with their types.
+
+    A call that takes longer than `timeout_ms` fails with `TrypatchTimeoutError`. Only an `async def` tool can have one,
+    because Python can't stop a sync function while it runs."""
 
     def create_tool(function: Any) -> Tool[..., Any]:
         if not isinstance(function, FunctionType | MethodType):
@@ -48,11 +64,18 @@ def tool(function: Any = None, /, *, name: str | None = None, description: str |
             raise TrypatchConfigError(
                 f"Tool {tool_name} needs a docstring or a description, so the AI knows when to use it"
             )
+        is_async = inspect.iscoroutinefunction(function)
+        if timeout_ms is not None and not is_async:
+            raise TrypatchConfigError(
+                f"Tool {tool_name} has a timeout_ms, which only works for an async def function. "
+                "Limit the time inside the tool instead, such as with the timeout of its HTTP client"
+            )
         return Tool(
             name=tool_name,
             description=tool_description,
             function=function,
-            is_async=inspect.iscoroutinefunction(function),
+            is_async=is_async,
+            timeout_ms=check_timeout(timeout_ms, f"tool {tool_name}"),
             parameters_type=describe_parameters(function, used_for=f"The parameters of tool {tool_name}"),
         )
 

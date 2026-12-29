@@ -23,7 +23,7 @@ class ToolRunner:
 
     async def run_all(self, calls: list[dict[str, Any]]) -> list[dict[str, object]]:
         """One reply for each call, in the same order."""
-        return await self._runtime.run_all([self._run(call["name"], call["input"]) for call in calls])
+        return await self._runtime.run_all(self._run(call["name"], call["input"]) for call in calls)
 
     async def _run(self, name: str, tool_input: Any) -> dict[str, object]:
         try:
@@ -36,7 +36,9 @@ class ToolRunner:
 
 
 async def run_tool(runtime: Runtime, tool: Tool[..., Any], tool_input: object) -> object:
-    return await runtime.call(tool.function, **tool.parse(tool_input))
+    arguments = tool.parse(tool_input)
+    async with runtime.limit_time(tool.timeout_ms, f"Tool {tool.name}"):
+        return await runtime.call(tool.function, **arguments)
 
 
 def convert_to_json_data(output: object) -> object:

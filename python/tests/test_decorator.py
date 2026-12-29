@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator, Iterator
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
 
+import anyio
 import httpx2
 import pytest
 from scripted_provider import WRITE_ANSWER, ScriptedProvider, write_answer
@@ -177,7 +178,8 @@ def test_needs_no_http_client(claude_url: str, caplog: pytest.LogCaptureFixture)
     async def get_price_async() -> int:
         raise ValueError
 
-    assert (get_price(), asyncio.run(get_price_async())) == (1, 1)
+    assert get_price() == 1
+    assert [anyio.run(get_price_async, backend=event_loop) for event_loop in ("asyncio", "trio")] == [1, 1]
     assert "because" in caplog.text
 
 

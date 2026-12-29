@@ -11,8 +11,9 @@ from typing import Any
 from .errors import TrypatchConfigError, TrypatchFatalError
 from .failed_call.call import DeployContext, FailedCall, read_failed_call
 from .investigation.ai_investigator import AiInvestigator
-from .investigation.runtimes import reject_async_functions, run_without_event_loop
+from .investigation.runtimes import AsyncRuntime, SyncRuntime, run_without_event_loop
 from .options.ai_investigation import AiInvestigation
+from .options.checks import check_timeout, reject_async_functions
 
 logger = logging.getLogger("trypatch")
 
@@ -21,20 +22,24 @@ def trypatch[**Params, Returned](
     *,
     ai_investigation: AiInvestigation,
     on_investigation_start: Callable[[FailedCall], object] | None = None,
+    timeout_ms: int | None = None,
     deploy_context: DeployContext | None = None,
 ) -> Callable[[Callable[Params, Returned]], Callable[Params, Returned]]:
     """Investigates what the decorated function raises, and returns the value the function should have returned. When there
     is none, the caller gets the original error.
 
     `on_investigation_start` is called before the investigation, for example to report the error. When it raises, there is
-    no investigation."""
+    no investigation.
+
+    An investigation that takes longer than `timeout_ms`, its tools and `on_ai_investigation_end` included, ends with the
+    original error. For a sync function, a running tool or callback has to return first."""
 
     # `Any`, because one wrapper is async and the other isn't, which the types above can't tell apart.
     def decorate(function: Any) -> Any:
         if isinstance(function, staticmethod | classmethod):
             return type(function)(decorate(function.__func__))
         _reject_what_cant_be_recovered(function)
-        recoverer = CallRecoverer(function, ai_investigation, on_investigation_start, deploy_context)
+        recoverer = CallRecoverer(function, ai_investigation, on_investigation_start, timeout_ms, deploy_context)
         return (
             _wrap_async(function, recoverer)
             if inspect.iscoroutinefunction(function)
@@ -109,20 +114,26 @@ class CallRecoverer:
         function: FunctionType,
         ai_investigation: AiInvestigation,
         on_investigation_start: Callable[[FailedCall], object] | None,
+        timeout_ms: int | None,
         deploy_context: DeployContext | None,
     ) -> None:
-        if not inspect.iscoroutinefunction(function):
+        self._is_async = inspect.iscoroutinefunction(function)
+        if not self._is_async:
             reject_async_functions(function, {"on_investigation_start": on_investigation_start})
         self.investigator = AiInvestigator(function, ai_investigation)
         self._function = function
         self._on_investigation_start = on_investigation_start
+        self._timeout_ms = check_timeout(timeout_ms, function.__qualname__)
         self._deploy_context = deploy_context
+        # `Any`, because `AiInvestigator` checked that it fits the function, which type checkers can't see.
+        self._http_client: Any = ai_investigation.investigation_provider.http_client
 
     async def recover(
         self, args: tuple[object, ...], kwargs: dict[str, object], error: Exception, start: CallStart
     ) -> RecoveredValue | None:
         """`None` when the caller should get the original error. Raises the error that propagates."""
         duration_ms = round((time.monotonic() - start.monotonic_seconds) * 1000)
+        runtime = AsyncRuntime(self._http_client) if self._is_async else SyncRuntime(self._http_client)
         try:
             failed_call = read_failed_call(
                 self._function,
@@ -134,8 +145,9 @@ class CallRecoverer:
                 deploy_context=self._deploy_context,
             )
             if self._on_investigation_start is not None:
-                await self.investigator.runtime.call(self._on_investigation_start, failed_call)
-            outcome = await self.investigator.investigate(failed_call)
+                await runtime.call(self._on_investigation_start, failed_call)
+            async with runtime.limit_time(self._timeout_ms, "Investigation"):
+                outcome = await self.investigator.investigate(failed_call, runtime)
         except TrypatchFatalError:
             raise
         except Exception as investigation_error:  # noqa: BLE001 - whatever goes wrong here, the caller gets the original error.

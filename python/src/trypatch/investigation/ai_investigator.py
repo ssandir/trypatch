@@ -13,13 +13,14 @@ from ..failed_call.call import FailedCall
 from ..failed_call.core_json import convert_to_core_json
 from ..failed_call.source_code import read_source_code
 from ..options.ai_investigation import AiInvestigation
+from ..options.checks import reject_async_functions
 from ..options.core_options import create_core_function
 from ..options.custom_errors import prepare_custom_error
 from ..options.resolved_outcome import ResolvedOutcome
 from .memory_storage import MemoryStorage
 from .outcome import OutcomeApplier
 from .return_type import read_result_type
-from .runtimes import AsyncRuntime, Runtime, SyncRuntime, reject_async_functions
+from .runtimes import Runtime
 from .steps import run_steps
 from .tool_runner import ToolRunner
 
@@ -33,10 +34,10 @@ class AiInvestigator:
         self._function = function
         self._options = options
         self._is_async = inspect.iscoroutinefunction(function)
-        self.runtime = _create_runtime(function, options, is_async=self._is_async)
+        _check_http_client(function, options, is_async=self._is_async)
         if not self._is_async:
             reject_async_functions(function, _list_passed_functions(options))
-        self._memory_storage = MemoryStorage(options.memory, self.runtime)
+        self._memory_storage = MemoryStorage(options.memory)
         self._custom_errors = [prepare_custom_error(definition) for definition in options.custom_errors]
         self._source_code = _read_allowed_source_code(function, options)
         self._prepared: tuple[DecoratedFunction, OutcomeApplier] | None = None
@@ -60,9 +61,9 @@ class AiInvestigator:
     def _prepare(self) -> tuple[DecoratedFunction, OutcomeApplier]:
         result_type = read_result_type(self._function, self._options.result_schema)
         core_function = create_core_function(self._options, result_type, self._custom_errors)
-        return core_function, OutcomeApplier(self._options, self.runtime, result_type, self._custom_errors)
+        return core_function, OutcomeApplier(self._options, result_type, self._custom_errors)
 
-    async def investigate(self, failed_call: FailedCall) -> ResolvedOutcome:
+    async def investigate(self, failed_call: FailedCall, runtime: Runtime) -> ResolvedOutcome:
         core_function, outcome_applier = self.prepare_unless_done()
         behavior = self._options.investigation_behavior
         sanitized_call = failed_call
@@ -78,23 +79,20 @@ class AiInvestigator:
             user_prompt=behavior.prompt(sanitized_call) if callable(behavior.prompt) else behavior.prompt,
         )
         investigation = core_function.start_investigation(core_json)
-        tool_runner = ToolRunner(self._options, self.runtime, sanitized_call)
-        outcome = await run_steps(investigation, self.runtime, tool_runner, self._memory_storage, outcome_applier)
+        tool_runner = ToolRunner(self._options, runtime, sanitized_call)
+        outcome = await run_steps(investigation, runtime, tool_runner, self._memory_storage, outcome_applier)
         if self._options.on_ai_investigation_end is not None:
-            await self.runtime.call(self._options.on_ai_investigation_end, failed_call, outcome)
+            await runtime.call(self._options.on_ai_investigation_end, failed_call, outcome)
         return outcome
 
 
-def _create_runtime(function: FunctionType, options: AiInvestigation, *, is_async: bool) -> Runtime:
-    http_client = options.investigation_provider.http_client
-    if is_async and not isinstance(http_client, httpx2.Client):
-        return AsyncRuntime(http_client)
-    if not is_async and not isinstance(http_client, httpx2.AsyncClient):
-        return SyncRuntime(http_client)
-    raise TrypatchConfigError(
-        f"{function.__qualname__} is {'an async' if is_async else 'a sync'} function, so http_client has to be an "
-        f"httpx2.{'AsyncClient' if is_async else 'Client'}"
-    )
+def _check_http_client(function: FunctionType, options: AiInvestigation, *, is_async: bool) -> None:
+    unusable_client = httpx2.Client if is_async else httpx2.AsyncClient
+    if isinstance(options.investigation_provider.http_client, unusable_client):
+        raise TrypatchConfigError(
+            f"{function.__qualname__} is {'an async' if is_async else 'a sync'} function, so http_client has to be an "
+            f"httpx2.{'AsyncClient' if is_async else 'Client'}"
+        )
 
 
 def _list_passed_functions(options: AiInvestigation) -> dict[str, Callable[..., Any] | None]:

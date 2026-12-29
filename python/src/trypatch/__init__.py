@@ -6,6 +6,7 @@ from .errors import (
     TrypatchConfigError,
     TrypatchFatalError,
     TrypatchNoApplicableOutcomeError,
+    TrypatchTimeoutError,
     TrypatchUncertainResultError,
 )
 from .failed_call.call import DeployContext, FailedCall
@@ -45,6 +46,7 @@ __all__ = [
     "TrypatchConfigError",
     "TrypatchFatalError",
     "TrypatchNoApplicableOutcomeError",
+    "TrypatchTimeoutError",
     "TrypatchUncertainResultError",
     "tool",
     "trypatch",

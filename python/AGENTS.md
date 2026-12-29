@@ -20,13 +20,15 @@ uv run ruff format
 - Pydantic reads the parameters of a tool or a custom error, writes their JSON Schema and checks the AI's values (`described_types.py`). It needs every type hint to be a real import. The decorated function is often existing code, so `return_type.py` reads only its return type, and its parameters may use types that are only imported for type checkers.
 - `failed_call/expression_data.py` gives memory's expressions the failed call as data, with the same attribute names as the prompt. It isn't done by Pydantic, which runs computed properties and writes dates as text, while expressions need real ones. What a tool returns does go through Pydantic, so its dates are text.
 - Callbacks get the original `FailedCall`. The prompt, memory and `read_call_context` get a copy after `sanitize_args`, so anything else that shows the call to the AI has to use that copy too.
+- Everything that can take long goes through a `Runtime` method, because that's where the time limits are. An async one is stopped by the event loop. A sync one only checks the time after each such method, and raises `DeadlinePassed`, which isn't an `Exception`, so nothing in between takes it for a failed tool.
 - For an async function, every sync function the consumer passes (tools, callbacks, a memory store) runs in a thread through `Runtime.call`, because it could block the event loop.
+- Async code uses `anyio` instead of `asyncio`, so that async functions also work on Trio.
 - An investigation tool's error always goes back to the AI. A result tool can end the call with `TrypatchFatalError` or a custom error that propagates, and a callback with `TrypatchFatalError`.
 - `src/trypatch/options/` has what consumers write. Options have the names of the JavaScript library's in snake_case, and Pydantic writes them in the core's camelCase.
 
 ## Testing
 
-- `tests/test_shared_cases.py` runs [`../spec/`](../spec/README.md) for every service, sync and async.
+- `tests/test_shared_cases.py` runs [`../spec/`](../spec/README.md) for every service, for sync functions and for async ones on asyncio and on Trio.
 - `tests/scripted_provider.py` plays the AI provider. No test calls a real one.
 
 One build works on every Python version from 3.12 on. Try another one with `uv run --isolated --python 3.15 pytest`.

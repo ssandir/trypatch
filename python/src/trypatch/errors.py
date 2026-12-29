@@ -7,6 +7,10 @@ class TrypatchFatalError(Exception):
     """Raise it in a result tool or a callback when the caller should get this error instead of the original one."""
 
 
+class TrypatchTimeoutError(Exception):
+    """The investigation or a tool ran past its `timeout_ms`."""
+
+
 class TrypatchCannotDetermineError(Exception):
     """The AI had too little information to work out a correct return value."""
 

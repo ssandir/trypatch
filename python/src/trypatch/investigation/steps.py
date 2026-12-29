@@ -48,14 +48,14 @@ async def run_steps(
             case "runTools":
                 reply = await tool_runner.run_all(step["calls"])
             case "readMemory":
-                reply = await memory_storage.read(step["key"])
+                reply = await memory_storage.read(step["key"], runtime)
             case "writeMemory":
-                reply = await memory_storage.write(step["key"], step["value"])
+                reply = await memory_storage.write(step["key"], step["value"], runtime)
             case "checkOutcome":
                 reply = outcome_applier.find_problem(step["outcome"])
             case "applyOutcome":
                 source = OUTCOME_SOURCES[step["source"]]
-                resolved_outcome = await outcome_applier.apply(step["outcome"], source)
+                resolved_outcome = await outcome_applier.apply(step["outcome"], source, runtime)
                 reply = None
                 if step["outcome"]["type"] == "resultTool" and resolved_outcome.error is not None:
                     reply = summarize_error(resolved_outcome.error)
@@ -78,8 +78,8 @@ async def _send_http_request(runtime: Runtime, request: HttpRequest) -> dict[str
         return {"noResponse": str(error) or type(error).__name__}
     return {
         "response": {
-            "status": response.status_code,
-            "headers": response.headers.multi_items(),
-            "body": response.text,
+            "status": response.status,
+            "headers": response.headers,
+            "body": response.body,
         }
     }

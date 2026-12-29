@@ -1,12 +1,12 @@
-"""Runs the cases in `../spec`, once for each service, with a sync and an async function."""
+"""Runs the cases in `../spec`, once for each service, with a sync function and with an async one on asyncio and on Trio."""
 
-import asyncio
 import json
 import time
 from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import Any
 
+import anyio
 import httpx2
 import pydantic
 import pytest
@@ -129,13 +129,10 @@ def rename_to_snake_case(options: dict[str, Any]) -> dict[str, Any]:
     return {to_snake(name): value for name, value in options.items()}
 
 
-def run_in_event_loop(
-    get_quote_async: Callable[[dict[str, object]], Coroutine[object, object, Quote]],
+def run_in(
+    event_loop: str, get_quote_async: Callable[[dict[str, object]], Coroutine[object, object, Quote]]
 ) -> Callable[[dict[str, object]], Quote]:
-    async def call(order: dict[str, object]) -> Quote:
-        return await get_quote_async(order)
-
-    return lambda order: asyncio.run(call(order))
+    return lambda order: anyio.run(get_quote_async, order, backend=event_loop)
 
 
 @pytest.fixture
@@ -143,14 +140,14 @@ def _without_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
     async def sleep_not_at_all(_seconds: float) -> None: ...
 
     monkeypatch.setattr(time, "sleep", lambda _seconds: None)
-    monkeypatch.setattr(asyncio, "sleep", sleep_not_at_all)
+    monkeypatch.setattr(anyio, "sleep", sleep_not_at_all)
 
 
 @pytest.mark.usefixtures("_without_waiting")
 @pytest.mark.parametrize("service_name", SERVICE_NAMES)
-@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize("event_loop", [None, "asyncio", "trio"], ids=["sync", "asyncio", "trio"])
 @pytest.mark.parametrize("case", read_cases(), ids=lambda case: case["name"])
-def test_shared_case(case: dict[str, Any], is_async: bool, service_name: ServiceName) -> None:
+def test_shared_case(case: dict[str, Any], event_loop: str | None, service_name: ServiceName) -> None:
     provider = ScriptedProvider(service_name, [convert_reply(reply) for reply in case["providerReplies"]])
     options = {name: rename_to_snake_case(changed) for name, changed in case.get("options", {}).items()}
     tools = CaseTools(case.get("toolResults", {}))
@@ -162,7 +159,7 @@ def test_shared_case(case: dict[str, Any], is_async: bool, service_name: Service
     decorate = trypatch(
         ai_investigation=AiInvestigation(
             investigation_provider=provider.create_options(
-                is_async=is_async, **options.get("investigationProvider", {})
+                is_async=event_loop is not None, **options.get("investigationProvider", {})
             ),
             investigation_behavior=InvestigationBehavior(**options.get("investigationBehavior", {})),
             redact_config=RedactConfig(**options.get("redactConfig", {})),
@@ -181,13 +178,17 @@ def test_shared_case(case: dict[str, Any], is_async: bool, service_name: Service
     async def get_quote_async(order: dict[str, object]) -> Quote:
         raise next(original_errors)
 
-    get = run_in_event_loop(decorate(get_quote_async)) if is_async else decorate(get_quote)
+    get = decorate(get_quote) if event_loop is None else run_in(event_loop, decorate(get_quote_async))
     for call in case["calls"]:
         outcomes.clear()
         check_call(get, call)
         check_outcome(outcomes, call["expected"])
     assert len(provider.requests) == case["expected"]["providerRequests"]
-    assert tools.runs == case["expected"]["toolRuns"]
+    tool_runs, expected_tool_runs = tools.runs, case["expected"]["toolRuns"]
+    if event_loop == "trio":
+        # Trio starts the tools the AI calls at once in a random order.
+        tool_runs, expected_tool_runs = sorted(tool_runs, key=json.dumps), sorted(expected_tool_runs, key=json.dumps)
+    assert tool_runs == expected_tool_runs
     for hidden_text in case["expected"].get("neverSentToProvider", []):
         assert all(hidden_text not in request for request in provider.requests)
     if "memory" in case["expected"]:
