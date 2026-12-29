@@ -4,7 +4,7 @@ class TrypatchConfigError(Exception):
 
 
 class TrypatchFatalError(Exception):
-    """Raise it in a result tool when the caller should get this error instead of the original one."""
+    """Raise it in a result tool or a callback when the caller should get this error instead of the original one."""
 
 
 class TrypatchCannotDetermineError(Exception):

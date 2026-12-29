@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import logging
 import time
 from collections.abc import Callable, Coroutine
 from pathlib import Path
@@ -20,6 +19,7 @@ from trypatch import (
     InvestigationBehavior,
     InvestigationMemory,
     RedactConfig,
+    ResolvedOutcome,
     TrypatchFatalError,
     tool,
     trypatch,
@@ -150,14 +150,12 @@ def _without_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.parametrize("service_name", SERVICE_NAMES)
 @pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
 @pytest.mark.parametrize("case", read_cases(), ids=lambda case: case["name"])
-def test_shared_case(
-    case: dict[str, Any], is_async: bool, service_name: ServiceName, caplog: pytest.LogCaptureFixture
-) -> None:
-    caplog.set_level(logging.INFO, logger="trypatch")
+def test_shared_case(case: dict[str, Any], is_async: bool, service_name: ServiceName) -> None:
     provider = ScriptedProvider(service_name, [convert_reply(reply) for reply in case["providerReplies"]])
     options = {name: rename_to_snake_case(changed) for name, changed in case.get("options", {}).items()}
     tools = CaseTools(case.get("toolResults", {}))
     store = MemoryInTest()
+    outcomes: list[ResolvedOutcome] = []
     memory = (
         InvestigationMemory(store=store, namespace="get_quote", **options["memory"]) if "memory" in options else None
     )
@@ -172,6 +170,7 @@ def test_shared_case(
             result_tools=[tool(tools.list_price)],
             custom_errors=[CustomError(error_class=OutOfStock, propagate=True), CustomError(error_class=NotForSale)],
             memory=memory,
+            on_ai_investigation_end=lambda _failed_call, outcome: outcomes.append(outcome),
         )
     )
     original_errors = iter([HttpError(call["error"]) for call in case["calls"]])
@@ -184,8 +183,9 @@ def test_shared_case(
 
     get = run_in_event_loop(decorate(get_quote_async)) if is_async else decorate(get_quote)
     for call in case["calls"]:
-        caplog.clear()
-        check_call(get, call, caplog)
+        outcomes.clear()
+        check_call(get, call)
+        check_outcome(outcomes, call["expected"])
     assert len(provider.requests) == case["expected"]["providerRequests"]
     assert tools.runs == case["expected"]["toolRuns"]
     for hidden_text in case["expected"].get("neverSentToProvider", []):
@@ -198,22 +198,30 @@ def test_shared_case(
                 assert stored.items() >= expected.items()
 
 
-def check_call(
-    get: Callable[[dict[str, object]], Quote], call: dict[str, Any], caplog: pytest.LogCaptureFixture
-) -> None:
+def check_call(get: Callable[[dict[str, object]], Quote], call: dict[str, Any]) -> None:
     expected = call["expected"]
     if "returns" in expected:
         assert get(call["order"]).model_dump(exclude_none=True) == expected["returns"]
-        assert f"(source: {expected['outcome']['source']})" in caplog.text
     elif expected["throws"] == "originalError":
         with pytest.raises(HttpError) as raised:
             get(call["order"])
         assert vars(raised.value) == call["error"]
-        [logged] = [record for record in caplog.records if record.levelno == logging.ERROR]
-        assert logged.exc_info
-        logged_error = describe_error(logged.exc_info[1])
-        assert logged_error.items() >= ((expected["outcome"] or {}).get("error") or {}).items()
     else:
         with pytest.raises((OutOfStock, TrypatchFatalError)) as propagated:
             get(call["order"])
         assert describe_error(propagated.value).items() >= expected["throws"].items()
+
+
+def check_outcome(outcomes: list[ResolvedOutcome], expected_call_end: dict[str, Any]) -> None:
+    expected = expected_call_end["outcome"]
+    if expected is None:
+        assert outcomes == []
+        return
+    [outcome] = outcomes
+    assert outcome.source == to_snake(expected["source"])
+    if expected["type"] == "error":
+        assert describe_error(outcome.error).items() >= expected["error"].items()
+        assert outcome.propagates == (expected_call_end["throws"] != "originalError")
+    else:
+        assert outcome.error is None
+        assert outcome.result.model_dump(exclude_none=True) == expected_call_end["returns"]

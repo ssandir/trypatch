@@ -1,12 +1,14 @@
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
 import httpx2
 
+from ..failed_call.call import FailedCall
 from .core_names import CORE_NAMES
 from .custom_errors import CustomError
 from .memory import InvestigationMemory
+from .resolved_outcome import ResolvedOutcome
 from .tools import Tool
 
 
@@ -63,12 +65,16 @@ type InvestigationProvider = Claude | OpenAi | OpenAiCompatible
 
 @dataclass(frozen=True, kw_only=True)
 class InvestigationBehavior:
-    """The system prompt, and what the AI may see and answer."""
+    """The prompts, and what the AI may see and answer."""
 
     __pydantic_config__ = CORE_NAMES
 
+    prompt: str | Callable[[FailedCall], str] | None = None
+    """Replaces the default description of the failed call. A function gets the call after `sanitize_args`."""
     system_prompt: str | None = None
     """Replaces the default one."""
+    sanitize_args: Callable[[dict[str, Any]], dict[str, Any]] | None = None
+    """Changes the arguments before the AI or memory sees them. It gets a copy, by parameter name."""
     allow_function_source: bool = False
     """Whether the AI sees the function's code. It's sent to the provider."""
     allow_direct_result_creation: bool = True
@@ -127,3 +133,6 @@ class AiInvestigation:
     """Off by default."""
     redact_config: RedactConfig | Literal[False] = field(default_factory=RedactConfig)
     """`False` sends everything as it is."""
+    on_ai_investigation_end: Callable[[FailedCall, ResolvedOutcome], object] | None = None
+    """Called with the AI's outcome before the caller gets it, but not when the investigation itself fails. When it raises,
+    the caller gets the original error."""

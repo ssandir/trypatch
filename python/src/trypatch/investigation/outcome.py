@@ -1,5 +1,4 @@
 import json
-from dataclasses import dataclass
 from typing import Any
 
 import pydantic
@@ -13,6 +12,7 @@ from ..errors import (
 from ..failed_call.error_text import summarize_error
 from ..options.ai_investigation import AiInvestigation
 from ..options.custom_errors import CustomErrorFactory
+from ..options.resolved_outcome import OutcomeSource, ResolvedOutcome
 from .runtimes import Runtime
 from .tool_runner import run_tool
 
@@ -21,18 +21,6 @@ FALLBACK_ERRORS: dict[str, type[Exception]] = {
     "uncertain": TrypatchUncertainResultError,
     "noApplicableOutcome": TrypatchNoApplicableOutcomeError,
 }
-
-
-@dataclass(frozen=True, kw_only=True)
-class AppliedOutcome:
-    explanation: str
-    source: str
-    """`investigation`, `memory`, or `memoryConfirmation` when the AI confirmed what memory had."""
-    value: object = None
-    error: Exception | None = None
-    """Set when the outcome is an error, or when applying it failed."""
-    propagates: bool = False
-    """Whether the caller gets `error` instead of the original one."""
 
 
 class OutcomeApplier:
@@ -64,16 +52,16 @@ class OutcomeApplier:
             return summarize_error(error)
         return None
 
-    async def apply(self, outcome: dict[str, Any], source: str) -> AppliedOutcome:
+    async def apply(self, outcome: dict[str, Any], source: OutcomeSource) -> ResolvedOutcome:
         explanation = outcome["explanation"]
         try:
-            value = await self._get_value_or_raise(outcome)
-            return AppliedOutcome(explanation=explanation, source=source, value=value)
+            result = await self._get_result_or_raise(outcome)
+            return ResolvedOutcome(explanation=explanation, source=source, result=result)
         except Exception as error:  # noqa: BLE001 - a result tool can raise anything.
             propagates = isinstance(error, self._propagating_classes)
-            return AppliedOutcome(explanation=explanation, source=source, error=error, propagates=propagates)
+            return ResolvedOutcome(explanation=explanation, source=source, error=error, propagates=propagates)
 
-    async def _get_value_or_raise(self, outcome: dict[str, Any]) -> object:
+    async def _get_result_or_raise(self, outcome: dict[str, Any]) -> object:
         match outcome["type"]:
             case "result":
                 return self._parse_result(outcome["result"])

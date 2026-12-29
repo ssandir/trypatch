@@ -8,6 +8,7 @@ from .errors import (
     TrypatchNoApplicableOutcomeError,
     TrypatchUncertainResultError,
 )
+from .failed_call.call import DeployContext, FailedCall
 from .options.ai_investigation import (
     AiInvestigation,
     Claude,
@@ -20,20 +21,25 @@ from .options.ai_investigation import (
 )
 from .options.custom_errors import CustomError
 from .options.memory import InvestigationMemory, InvestigationMemoryStore
+from .options.resolved_outcome import OutcomeSource, ResolvedOutcome
 from .options.tools import Tool, tool
 
 __all__ = [
     "AiInvestigation",
     "Claude",
     "CustomError",
+    "DeployContext",
+    "FailedCall",
     "InvestigationBehavior",
     "InvestigationMemory",
     "InvestigationMemoryStore",
     "InvestigationProvider",
     "OpenAi",
     "OpenAiCompatible",
+    "OutcomeSource",
     "RedactConfig",
     "RedactPattern",
+    "ResolvedOutcome",
     "Tool",
     "TrypatchCannotDetermineError",
     "TrypatchConfigError",

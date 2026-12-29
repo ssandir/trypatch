@@ -5,9 +5,12 @@ import inspect
 import time
 from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import dataclass
+from types import FunctionType
 from typing import Any, Protocol
 
 import httpx2
+
+from ..errors import TrypatchConfigError
 
 
 @dataclass(frozen=True)
@@ -93,6 +96,12 @@ class AsyncRuntime:
 
     async def run_all[Returned](self, coroutines: Sequence[Coroutine[Any, Any, Returned]]) -> list[Returned]:
         return await asyncio.gather(*coroutines)
+
+
+def reject_async_functions(sync_function: FunctionType, passed_functions: dict[str, Callable[..., Any] | None]) -> None:
+    for name, passed_function in passed_functions.items():
+        if inspect.iscoroutinefunction(passed_function):
+            raise TrypatchConfigError(f"{sync_function.__qualname__} is a sync function, so {name} can't be async")
 
 
 def run_without_event_loop[Returned](coroutine: Coroutine[object, None, Returned]) -> Returned:

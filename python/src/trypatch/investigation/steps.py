@@ -5,12 +5,20 @@ import httpx2
 
 from .._core import Investigation
 from ..failed_call.error_text import summarize_error
+from ..options.resolved_outcome import OutcomeSource, ResolvedOutcome
 from .memory_storage import MemoryStorage
-from .outcome import AppliedOutcome, OutcomeApplier
+from .outcome import OutcomeApplier
 from .runtimes import HttpRequest, Runtime
 from .tool_runner import ToolRunner
 
 logger = logging.getLogger("trypatch")
+
+# By their names in the core.
+OUTCOME_SOURCES: dict[str, OutcomeSource] = {
+    "investigation": "investigation",
+    "memory": "memory",
+    "memoryConfirmation": "memory_confirmation",
+}
 
 
 async def run_steps(
@@ -19,9 +27,9 @@ async def run_steps(
     tool_runner: ToolRunner,
     memory_storage: MemoryStorage,
     outcome_applier: OutcomeApplier,
-) -> AppliedOutcome:
+) -> ResolvedOutcome:
     """`Step` in the core's `steps/mod.rs` describes each step and its reply."""
-    applied_outcome: AppliedOutcome | None = None
+    resolved_outcome: ResolvedOutcome | None = None
     reply: object = None
     step = json.loads(investigation.next_step())
     while step["type"] != "finished":
@@ -46,10 +54,11 @@ async def run_steps(
             case "checkOutcome":
                 reply = outcome_applier.find_problem(step["outcome"])
             case "applyOutcome":
-                applied_outcome = await outcome_applier.apply(step["outcome"], step["source"])
+                source = OUTCOME_SOURCES[step["source"]]
+                resolved_outcome = await outcome_applier.apply(step["outcome"], source)
                 reply = None
-                if step["outcome"]["type"] == "resultTool" and applied_outcome.error is not None:
-                    reply = summarize_error(applied_outcome.error)
+                if step["outcome"]["type"] == "resultTool" and resolved_outcome.error is not None:
+                    reply = summarize_error(resolved_outcome.error)
             case "acquireLimiterSlot" | "releaseLimiterSlot":
                 reply = None
             case "failed":
@@ -57,9 +66,9 @@ async def run_steps(
             case unknown:
                 raise RuntimeError(f"The core asked for an unknown step: {unknown}")
         step = json.loads(investigation.next_step(json.dumps(reply)))
-    if applied_outcome is None:
+    if resolved_outcome is None:
         raise RuntimeError("The investigation finished without an outcome")
-    return applied_outcome
+    return resolved_outcome
 
 
 async def _send_http_request(runtime: Runtime, request: HttpRequest) -> dict[str, object]:

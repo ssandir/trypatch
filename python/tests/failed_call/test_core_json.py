@@ -19,6 +19,7 @@ def test_the_core_shows_the_call_to_the_model() -> None:
         function_kind="Python async function",
         source_code="async def get(self, sku): ...",
         has_memory=False,
+        user_prompt=None,
     )
     function = DecoratedFunction(json.dumps({"investigationProvider": {"provider": "claude", "apiKey": "key"}}))
     investigation = function.start_investigation(core_json)

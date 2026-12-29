@@ -8,31 +8,37 @@ from datetime import UTC, datetime
 from types import FunctionType
 from typing import Any
 
-from .errors import TrypatchConfigError
-from .failed_call.call import read_failed_call
+from .errors import TrypatchConfigError, TrypatchFatalError
+from .failed_call.call import DeployContext, FailedCall, read_failed_call
 from .investigation.ai_investigator import AiInvestigator
-from .investigation.runtimes import run_without_event_loop
+from .investigation.runtimes import reject_async_functions, run_without_event_loop
 from .options.ai_investigation import AiInvestigation
 
 logger = logging.getLogger("trypatch")
 
 
 def trypatch[**Params, Returned](
-    *, ai_investigation: AiInvestigation
+    *,
+    ai_investigation: AiInvestigation,
+    on_investigation_start: Callable[[FailedCall], object] | None = None,
+    deploy_context: DeployContext | None = None,
 ) -> Callable[[Callable[Params, Returned]], Callable[Params, Returned]]:
     """Investigates what the decorated function raises, and returns the value the function should have returned. When there
-    is none, the caller gets the original error."""
+    is none, the caller gets the original error.
+
+    `on_investigation_start` is called before the investigation, for example to report the error. When it raises, there is
+    no investigation."""
 
     # `Any`, because one wrapper is async and the other isn't, which the types above can't tell apart.
     def decorate(function: Any) -> Any:
         if isinstance(function, staticmethod | classmethod):
             return type(function)(decorate(function.__func__))
         _reject_what_cant_be_recovered(function)
-        investigator = AiInvestigator(function, ai_investigation)
+        recoverer = CallRecoverer(function, ai_investigation, on_investigation_start, deploy_context)
         return (
-            _wrap_async(function, investigator)
+            _wrap_async(function, recoverer)
             if inspect.iscoroutinefunction(function)
-            else _wrap_sync(function, investigator)
+            else _wrap_sync(function, recoverer)
         )
 
     return decorate
@@ -48,15 +54,15 @@ def _reject_what_cant_be_recovered(function: object) -> None:
         )
 
 
-def _wrap_sync(function: FunctionType, investigator: AiInvestigator) -> Callable[..., Any]:
+def _wrap_sync(function: FunctionType, recoverer: "CallRecoverer") -> Callable[..., Any]:
     @functools.wraps(function)
     def call(*args: Any, **kwargs: Any) -> Any:
-        investigator.prepare_unless_done()
+        recoverer.investigator.prepare_unless_done()
         start = CallStart.now()
         try:
             return function(*args, **kwargs)
         except Exception as error:
-            recovered = run_without_event_loop(_recover(function, investigator, args, kwargs, error, start))
+            recovered = run_without_event_loop(recoverer.recover(args, kwargs, error, start))
             if recovered is None:
                 raise
             return recovered.value
@@ -64,15 +70,15 @@ def _wrap_sync(function: FunctionType, investigator: AiInvestigator) -> Callable
     return call
 
 
-def _wrap_async(function: FunctionType, investigator: AiInvestigator) -> Callable[..., Any]:
+def _wrap_async(function: FunctionType, recoverer: "CallRecoverer") -> Callable[..., Any]:
     @functools.wraps(function)
     async def call(*args: Any, **kwargs: Any) -> Any:
-        investigator.prepare_unless_done()
+        recoverer.investigator.prepare_unless_done()
         start = CallStart.now()
         try:
             return await function(*args, **kwargs)
         except Exception as error:
-            recovered = await _recover(function, investigator, args, kwargs, error, start)
+            recovered = await recoverer.recover(args, kwargs, error, start)
             if recovered is None:
                 raise
             return recovered.value
@@ -95,37 +101,63 @@ class RecoveredValue:
     value: object
 
 
-async def _recover(
-    function: FunctionType,
-    investigator: AiInvestigator,
-    args: tuple[object, ...],
-    kwargs: dict[str, object],
-    error: Exception,
-    start: CallStart,
-) -> RecoveredValue | None:
-    """`None` when the caller should get the original error. Raises the error that propagates."""
-    duration_ms = round((time.monotonic() - start.monotonic_seconds) * 1000)
-    try:
-        failed_call = read_failed_call(
-            function, args, kwargs, error=error, started_at=start.at, duration_ms=duration_ms
+class CallRecoverer:
+    """Handles the failed calls of one decorated function."""
+
+    def __init__(
+        self,
+        function: FunctionType,
+        ai_investigation: AiInvestigation,
+        on_investigation_start: Callable[[FailedCall], object] | None,
+        deploy_context: DeployContext | None,
+    ) -> None:
+        if not inspect.iscoroutinefunction(function):
+            reject_async_functions(function, {"on_investigation_start": on_investigation_start})
+        self.investigator = AiInvestigator(function, ai_investigation)
+        self._function = function
+        self._on_investigation_start = on_investigation_start
+        self._deploy_context = deploy_context
+
+    async def recover(
+        self, args: tuple[object, ...], kwargs: dict[str, object], error: Exception, start: CallStart
+    ) -> RecoveredValue | None:
+        """`None` when the caller should get the original error. Raises the error that propagates."""
+        duration_ms = round((time.monotonic() - start.monotonic_seconds) * 1000)
+        try:
+            failed_call = read_failed_call(
+                self._function,
+                args,
+                kwargs,
+                error=error,
+                started_at=start.at,
+                duration_ms=duration_ms,
+                deploy_context=self._deploy_context,
+            )
+            if self._on_investigation_start is not None:
+                await self.investigator.runtime.call(self._on_investigation_start, failed_call)
+            outcome = await self.investigator.investigate(failed_call)
+        except TrypatchFatalError:
+            raise
+        except Exception as investigation_error:  # noqa: BLE001 - whatever goes wrong here, the caller gets the original error.
+            self._log_failure(investigation_error)
+            return None
+        if outcome.error is not None and outcome.propagates:
+            # What a result tool's error came from says more than the original error.
+            raise outcome.error from outcome.error.__cause__ or outcome.error.__context__ or error
+        if outcome.error is not None:
+            self._log_failure(outcome.error)
+            return None
+        logger.info(
+            "Recovered a failed call of %s (source: %s): %s",
+            failed_call.function_name,
+            outcome.source,
+            outcome.explanation,
         )
-        outcome = await investigator.investigate(failed_call)
-    except Exception as investigation_error:  # noqa: BLE001 - whatever goes wrong here, the caller gets the original error.
-        _log_failure(function, investigation_error)
-        return None
-    if outcome.error is not None and outcome.propagates:
-        # What a result tool's error came from says more than the original error.
-        raise outcome.error from outcome.error.__cause__ or outcome.error.__context__ or error
-    if outcome.error is not None:
-        _log_failure(function, outcome.error)
-        return None
-    logger.info(
-        "Recovered a failed call of %s (source: %s): %s", failed_call.function_name, outcome.source, outcome.explanation
-    )
-    return RecoveredValue(outcome.value)
+        return RecoveredValue(outcome.result)
 
-
-def _log_failure(function: FunctionType, investigation_error: Exception) -> None:
-    logger.error(
-        "Investigation of %s failed, raising the original error", function.__qualname__, exc_info=investigation_error
-    )
+    def _log_failure(self, investigation_error: Exception) -> None:
+        logger.error(
+            "Investigation of %s failed, raising the original error",
+            self._function.__qualname__,
+            exc_info=investigation_error,
+        )

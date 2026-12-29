@@ -62,7 +62,7 @@ def _convert_to_core_names(options: Any) -> dict[str, Any]:
         by_alias=True,
         exclude_none=True,
         # The core doesn't know these.
-        exclude={"http_client", "allow_function_source", "store"},
+        exclude={"http_client", "store", "prompt", "sanitize_args", "allow_function_source"},
         # They could show an API key of the wrong type, which the core rejects anyway.
         warnings=False,
     )
