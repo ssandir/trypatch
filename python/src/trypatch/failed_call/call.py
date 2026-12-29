@@ -20,6 +20,7 @@ class DeployContext:
     repository: str | None = None
     """Its URL, such as `https://github.com/acme/api`. It's sent to the AI provider."""
     commit: str | None = None
+    """Its id, such as from an environment variable your build sets."""
 
     def __post_init__(self) -> None:
         if self.repository is not None:
@@ -49,6 +50,7 @@ class FailedCall:
     """What callbacks and custom prompts get."""
 
     error: Exception
+    """What the function raised."""
     function_name: str
     """With its class, such as `PricingService.get_quote`."""
     arguments: dict[str, Any]
@@ -56,7 +58,9 @@ class FailedCall:
     receiver: Any = None
     """The `self` or `cls` of a method."""
     started_at: datetime
+    """In UTC."""
     duration_ms: int
+    """How long the call ran before it failed."""
     deploy_context: DeployContext | None = None
     """The `deploy_context` option."""
 

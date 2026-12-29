@@ -12,6 +12,7 @@ class ResolvedOutcome:
     explanation: str
     """Why the call failed, and why the AI chose this outcome."""
     source: OutcomeSource
+    """Whether the AI investigated, or memory already had the outcome."""
     result: Any = None
     """What the caller gets, unless there is an `error`."""
     error: Exception | None = None

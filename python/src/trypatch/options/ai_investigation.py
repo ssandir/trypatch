@@ -31,9 +31,11 @@ class Claude(_ProviderOptions):
     """Anthropic's Messages API."""
 
     api_key: str = field(repr=False)
+    """Read it yourself, such as from an environment variable or a secret manager."""
     model: str | None = None
+    """`claude-sonnet-5` by default."""
     base_url: str | None = None
-    """Without the `/v1` suffix."""
+    """`https://api.anthropic.com` by default. Without the `/v1` suffix."""
     api_version: str | None = None
     """Sent as the `anthropic-version` header."""
 
@@ -43,10 +45,15 @@ class OpenAi(_ProviderOptions):
     """OpenAI's Responses API."""
 
     api_key: str = field(repr=False)
+    """Read it yourself, such as from an environment variable or a secret manager."""
     model: str | None = None
+    """`gpt-5.5` by default."""
     base_url: str | None = None
+    """`https://api.openai.com/v1` by default."""
     organization: str | None = None
+    """Sent as the `OpenAI-Organization` header."""
     project: str | None = None
+    """Sent as the `OpenAI-Project` header."""
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -54,8 +61,11 @@ class OpenAiCompatible(_ProviderOptions):
     """Any service with an OpenAI-compatible Chat Completions API, such as Gemini, Mistral, Groq, Ollama or vLLM."""
 
     base_url: str
+    """The root of its API, such as `https://openrouter.ai/api/v1` for OpenRouter."""
     model: str
+    """As the service names it."""
     api_key: str | None = field(default=None, repr=False)
+    """Not needed for a service without one, such as a local Ollama."""
     headers: Mapping[str, str] | None = field(default=None, repr=False)
     """Sent with every request."""
     supports_structured_outputs: bool = False
@@ -63,6 +73,7 @@ class OpenAiCompatible(_ProviderOptions):
 
 
 type InvestigationProvider = Claude | OpenAi | OpenAiCompatible
+"""The AI service that investigates."""
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -82,8 +93,11 @@ class InvestigationBehavior:
     allow_direct_result_creation: bool = True
     """Whether the AI may write the return value itself. It never can for a function that returns `None`."""
     allow_cannot_determine: bool = True
+    """Whether the AI may answer that it has too little information, which ends in `TrypatchCannotDetermineError`."""
     allow_uncertain_result: bool = True
+    """Whether the AI may answer that it isn't confident enough, which ends in `TrypatchUncertainResultError`."""
     allow_no_applicable_outcome: bool = True
+    """Whether the AI may answer that no outcome fits, which ends in `TrypatchNoApplicableOutcomeError`."""
     allow_safe_toolbox: bool = True
     """Whether the AI also gets trypatch's own tools, which wait, encode and decode text, and read parts of the failed call
     the prompt cut short."""
@@ -108,12 +122,15 @@ class RedactConfig:
     terms: Sequence[str] = ()
     """Words to always hide."""
     terms_case_sensitive: bool = False
+    """Whether `terms` have to match in upper and lower case."""
     patterns: Sequence[RedactPattern] = ()
+    """Regular expressions for text to always hide."""
     allow: Sequence[str] = ()
     """Values to never hide."""
     enable: Sequence[str] = ()
     """More of flare-redact's detectors, by id or tag."""
     disable: Sequence[str] = ()
+    """Default detectors to turn off, by id or tag."""
     only: Sequence[str] = ()
     """The only detectors to use, instead of the default ones."""
 
@@ -123,15 +140,19 @@ class AiInvestigation:
     """Investigates failures with an AI provider."""
 
     investigation_provider: InvestigationProvider
+    """The AI that investigates."""
     result_schema: object = None
     """The type a recovered value must have, when the function's return annotation can't be used."""
     investigation_behavior: InvestigationBehavior = field(default_factory=InvestigationBehavior)
+    """The prompts, and what the AI may see and answer."""
     investigation_tools: Sequence[Tool[..., Any]] = ()
     """The AI can call them before it answers, so they should only read."""
     mcp_servers: Sequence[McpServer] = ()
+    """Their tools work like `investigation_tools`."""
     result_tools: Sequence[Tool[..., Any]] = ()
     """The AI can choose one as its answer, and the caller gets what it returns."""
     custom_errors: Sequence[CustomError] = ()
+    """Exceptions the AI can choose as its answer."""
     memory: InvestigationMemory | None = None
     """Off by default."""
     limiter: AbstractContextManager[object] | AbstractAsyncContextManager[object] | None = None

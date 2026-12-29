@@ -13,6 +13,7 @@ class CustomError:
     """An exception the AI can choose when no return value would be right."""
 
     error_class: type[Exception]
+    """Created with what the AI fills in."""
     name: str | None = None
     """What the AI sees, the name of the class by default."""
     description: str | None = None

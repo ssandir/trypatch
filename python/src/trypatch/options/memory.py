@@ -11,9 +11,13 @@ from .core_names import CORE_NAMES
 class InvestigationMemoryStore(Protocol):
     """Keeps one text for each key. A Redis client already fits. The methods can be async for an async function."""
 
-    def get(self, key: str, /) -> str | bytes | None | Awaitable[str | bytes | None]: ...
+    def get(self, key: str, /) -> str | bytes | None | Awaitable[str | bytes | None]:
+        """Returns what `set` last stored for the key, or `None`."""
+        ...
 
-    def set(self, key: str, value: str, /) -> object: ...
+    def set(self, key: str, value: str, /) -> object:
+        """Replaces what is stored for the key. What it returns isn't used."""
+        ...
 
 
 @dataclass(frozen=True, kw_only=True)

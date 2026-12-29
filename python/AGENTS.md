@@ -8,6 +8,7 @@ uv run pytest
 uv run mypy
 uv run ruff check
 uv run ruff format
+uv run python scripts/build_docs.py
 ```
 
 ## Structure
@@ -28,6 +29,15 @@ uv run ruff format
 - An investigation tool's error always goes back to the AI. A result tool or a callback can end the call with `TrypatchFatalError` or a custom error that propagates.
 - `decorator.py` decides what the caller gets and doesn't know which kind of investigation runs: `AiInvestigator` and `CustomInvestigator` have the same methods and `propagating_errors`.
 - `src/trypatch/options/` has what consumers write. Options have the names of the JavaScript library's in snake_case, and Pydantic writes them in the core's camelCase.
+
+## Documentation
+
+`scripts/build_docs.py` writes the website's pages to `docs-md/`, and the website repository copies them. CI runs it with `--check`, which fails on a public name without a docstring and on links that lead nowhere.
+
+- Docstrings of exported names: what an option does, in one or two sentences. Editors and the reference show them. A new export also goes into `GROUPS` in the script.
+- `docs/*.md`: guides for concepts that span options. They're written apart from JavaScript's, because most sentences name options or language features. A guide about the same topic needs the same title in both, because the website's language switch opens the same page of the other language.
+- `examples/*.py`: the code of the guides, which mypy checks and `tests/test_examples.py` imports. A line `<<< ../examples/<file>.py#<region>` in a guide includes it.
+- `README.md` shows a copy of `examples/quick_start.py`, which a test compares. Its links are whole addresses, because PyPI shows it too.
 
 ## Testing
 

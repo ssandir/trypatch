@@ -12,6 +12,7 @@ Recovers failed function calls at runtime. Each language has its own folder with
 ## Documentation
 
 - Consumer docs state each fact once.
+- Each language has its own guides and reference, written in its folder. The website shows them at `/docs/js/` and `/docs/python/`.
 - They describe behavior consumers can observe (what callers get, what's logged, what callbacks receive), not internals they never see. Internals belong in the language's `AGENTS.md`.
 
 ## CI and releases

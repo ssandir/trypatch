@@ -90,6 +90,7 @@ jobs:
       - run: uv run mypy
       # mypy trusts _core.pyi, so this compares it with the compiled core.
       - run: uv run stubtest trypatch._core
+      - run: uv run python scripts/build_docs.py --check
       - run: cargo fmt --package trypatch-python-binding --check
       - run: uv run cargo clippy --locked --package trypatch-python-binding -- -D warnings
       # The oldest supported Python, from .python-version, and the newest one with the same build.

@@ -2,7 +2,7 @@
 
 [![npm](https://img.shields.io/npm/v/@ssandir/trypatch)](https://www.npmjs.com/package/@ssandir/trypatch)
 [![CI](https://github.com/ssandir/trypatch/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ssandir/trypatch/actions/workflows/ci.yml?query=branch%3Amain)
-[![license](https://img.shields.io/npm/l/@ssandir/trypatch)](LICENSE)
+[![license](https://img.shields.io/npm/l/@ssandir/trypatch)](https://github.com/ssandir/trypatch/blob/main/LICENSE)
 
 [`@ssandir/trypatch`](https://github.com/ssandir/trypatch) · [Docs](https://trypatch.dev/docs/)
 
