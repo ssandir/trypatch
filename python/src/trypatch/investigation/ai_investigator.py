@@ -9,7 +9,7 @@ from typing import Any
 import httpx2
 
 from .._core import DecoratedFunction
-from ..errors import TrypatchConfigError
+from ..errors import TrypatchConfigError, TrypatchFatalError
 from ..failed_call.call import FailedCall
 from ..failed_call.core_json import convert_to_core_json
 from ..failed_call.source_code import read_source_code
@@ -17,11 +17,10 @@ from ..options.ai_investigation import AiInvestigation
 from ..options.checks import reject_async_functions
 from ..options.core_options import create_core_function
 from ..options.custom_errors import prepare_custom_error
-from ..options.resolved_outcome import ResolvedOutcome
 from .memory_storage import MemoryStorage
 from .outcome import OutcomeApplier
 from .return_type import read_result_type
-from .runtimes import Runtime
+from .runtimes import AsyncRuntime, Runtime, SyncRuntime
 from .steps import run_steps
 from .tool_runner import ToolRunner
 
@@ -39,6 +38,10 @@ class AiInvestigator:
         _check_limiter(function, options, is_async=self._is_async)
         if not self._is_async:
             reject_async_functions(function, _list_passed_functions(options))
+        self.propagating_errors: tuple[type[Exception], ...] = (
+            TrypatchFatalError,
+            *[definition.error_class for definition in options.custom_errors if definition.propagate],
+        )
         self._memory_storage = MemoryStorage(options.memory)
         self._custom_errors = [prepare_custom_error(definition) for definition in options.custom_errors]
         self._source_code = _read_allowed_source_code(function, options)
@@ -63,9 +66,15 @@ class AiInvestigator:
     def _prepare(self) -> tuple[DecoratedFunction, OutcomeApplier]:
         result_type = read_result_type(self._function, self._options.result_schema)
         core_function = create_core_function(self._options, result_type, self._custom_errors)
-        return core_function, OutcomeApplier(self._options, result_type, self._custom_errors)
+        return core_function, OutcomeApplier(self._options, result_type, self._custom_errors, self.propagating_errors)
 
-    async def investigate(self, failed_call: FailedCall, runtime: Runtime) -> ResolvedOutcome:
+    def create_runtime(self) -> Runtime:
+        # `Any`, because `_check_http_client` checked that it fits the function, which type checkers can't see.
+        http_client: Any = self._options.investigation_provider.http_client
+        return AsyncRuntime(http_client) if self._is_async else SyncRuntime(http_client)
+
+    async def investigate(self, failed_call: FailedCall, runtime: Runtime) -> object:
+        """Returns what the caller gets, or raises."""
         core_function, outcome_applier = self.prepare_unless_done()
         behavior = self._options.investigation_behavior
         sanitized_call = failed_call
@@ -87,7 +96,16 @@ class AiInvestigator:
         )
         if self._options.on_ai_investigation_end is not None:
             await runtime.call(self._options.on_ai_investigation_end, failed_call, outcome)
-        return outcome
+        if outcome.error is not None:
+            # What a result tool's error came from says more than the original error.
+            raise outcome.error from outcome.error.__cause__ or outcome.error.__context__ or failed_call.error
+        logger.info(
+            "Recovered a failed call of %s (source: %s): %s",
+            failed_call.function_name,
+            outcome.source,
+            outcome.explanation,
+        )
+        return outcome.result
 
 
 def _check_http_client(function: FunctionType, options: AiInvestigation, *, is_async: bool) -> None:

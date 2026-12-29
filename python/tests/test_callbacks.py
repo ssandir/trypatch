@@ -8,6 +8,7 @@ from scripted_provider import ScriptedProvider, ToolCalls, write_answer
 
 from trypatch import (
     AiInvestigation,
+    CustomError,
     DeployContext,
     FailedCall,
     InvestigationBehavior,
@@ -19,6 +20,9 @@ from trypatch import (
 )
 
 FIVE = write_answer({"type": "result", "result": 5})
+
+
+class OutOfStock(Exception): ...
 
 
 class Prices:
@@ -115,6 +119,15 @@ def test_a_failing_callback_leaves_the_original_error(caplog: pytest.LogCaptureF
     with pytest.raises(ValueError, match="no price"):
         create_prices(ScriptedProvider("claude", [FIVE]), for_ai={"on_ai_investigation_end": fail}).get("pen")
     assert caplog.text.count("RuntimeError: reporting failed") == 2
+
+
+def test_a_propagating_custom_error_of_the_last_callback_reaches_the_caller() -> None:
+    for_ai: dict[str, Any] = {
+        "custom_errors": [CustomError(error_class=OutOfStock, propagate=True)],
+        "on_ai_investigation_end": raise_error(OutOfStock()),
+    }
+    with pytest.raises(OutOfStock):
+        create_prices(ScriptedProvider("claude", [FIVE]), for_ai=for_ai).get("pen")
 
 
 def test_a_fatal_error_in_a_callback_reaches_the_caller() -> None:

@@ -5,7 +5,6 @@ import pydantic
 
 from ..errors import (
     TrypatchCannotDetermineError,
-    TrypatchFatalError,
     TrypatchNoApplicableOutcomeError,
     TrypatchUncertainResultError,
 )
@@ -29,12 +28,12 @@ class OutcomeApplier:
         options: AiInvestigation,
         result_type: pydantic.TypeAdapter[Any] | None,
         custom_errors: list[CustomErrorFactory],
+        propagating_errors: tuple[type[Exception], ...],
     ) -> None:
         self._result_type = result_type
         self._result_tools = {tool.name: tool for tool in options.result_tools}
         self._custom_errors = {custom_error.name: custom_error for custom_error in custom_errors}
-        propagating_classes = [definition.error_class for definition in options.custom_errors if definition.propagate]
-        self._propagating_classes: tuple[type[Exception], ...] = (TrypatchFatalError, *propagating_classes)
+        self._propagating_errors = propagating_errors
 
     def find_problem(self, outcome: dict[str, Any]) -> str | None:
         """Checks what the outcome contains, but doesn't run its result tool."""
@@ -56,7 +55,7 @@ class OutcomeApplier:
             result = await self._get_result_or_raise(outcome, runtime)
             return ResolvedOutcome(explanation=explanation, source=source, result=result)
         except Exception as error:  # noqa: BLE001 - a result tool can raise anything.
-            propagates = isinstance(error, self._propagating_classes)
+            propagates = isinstance(error, self._propagating_errors)
             return ResolvedOutcome(explanation=explanation, source=source, error=error, propagates=propagates)
 
     async def _get_result_or_raise(self, outcome: dict[str, Any], runtime: Runtime) -> object:

@@ -23,6 +23,7 @@ from .options.ai_investigation import (
     RedactPattern,
 )
 from .options.custom_errors import CustomError
+from .options.custom_investigation import CustomInvestigation
 from .options.memory import InvestigationMemory, InvestigationMemoryStore
 from .options.resolved_outcome import OutcomeSource, ResolvedOutcome
 from .options.tools import Tool, tool
@@ -31,6 +32,7 @@ __all__ = [
     "AiInvestigation",
     "Claude",
     "CustomError",
+    "CustomInvestigation",
     "DeployContext",
     "FailedCall",
     "InvestigationBehavior",

@@ -139,4 +139,4 @@ class AiInvestigation:
     """`False` sends everything as it is."""
     on_ai_investigation_end: Callable[[FailedCall, ResolvedOutcome], object] | None = None
     """Called with the AI's outcome before the caller gets it, but not when the investigation itself fails. When it raises,
-    the caller gets the original error."""
+    the caller gets the original error, unless it raised a custom error with `propagate=True`."""
