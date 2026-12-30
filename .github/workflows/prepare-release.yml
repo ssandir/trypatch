@@ -5,6 +5,11 @@ name: Prepare release
 on:
   workflow_dispatch:
     inputs:
+      language:
+        description: Language
+        type: choice
+        options: [js, python, both]
+        required: true
       bump:
         description: Version bump
         type: choice
@@ -24,6 +29,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      # Starts the build of the Python packages.
+      actions: write
       contents: write
       pull-requests: write
     steps:
@@ -48,22 +55,53 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.14.0
       - name: Bump version and open PR
         env:
+          LANGUAGE: ${{ inputs.language }}
           BUMP: ${{ inputs.bump }}
           GH_TOKEN: ${{ github.token }}
           # Commit hooks are for local development; lint-staged would need node_modules here.
           HUSKY: 0
         run: |
-          tag="js-$(npm --prefix js version "$BUMP" --no-git-tag-version)"
-          branch="release/$tag"
+          js=$(jq -r .version js/package.json)
+          python=$(uv version --project python --short)
+          case "$LANGUAGE" in
+            js) current=$js ;;
+            python) current=$python ;;
+            # The higher one, so that both get the same new version.
+            both) current=$(printf '%s\n' "$js" "$python" | sort --version-sort | tail -1) ;;
+          esac
+
+          tags=()
+          if [ "$LANGUAGE" != python ]; then
+            npm --prefix js version "$current" --no-git-tag-version --allow-same-version
+            tags+=("js-$(npm --prefix js version "$BUMP" --no-git-tag-version)")
+          fi
+          if [ "$LANGUAGE" != js ]; then
+            uv version --project python --no-sync "$current"
+            tags+=("python-v$(uv version --project python --no-sync --short --bump "$BUMP")")
+          fi
+
+          title="release ${tags[*]}"
+          branch="release/$(IFS=-; echo "${tags[*]}")"
           git switch -c "$branch"
           # Runners have no git identity; use the Actions bot's.
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit -am "release $tag"
+          git commit -am "$title"
           git push origin "$branch"
 
-          notes=$(.github/scripts/release-notes.sh "$tag" "$branch")
-          body=$(printf '%s\n\n%s' "Merging releases \`$tag\`." "$notes")
-          gh pr create --base "$GITHUB_REF_NAME" --head "$branch" --title "release $tag" --body "$body"
+          body="Merging publishes ${tags[*]}."
+          for tag in "${tags[@]}"; do
+            body+=$(printf '\n\n# %s\n\n%s' "$tag" "$(.github/scripts/release-notes.sh "$tag" "$branch")")
+          done
+          gh pr create --base "$GITHUB_REF_NAME" --head "$branch" --title "$title" --body "$body"
+
+          # GitHub starts no checks for a pull request that a workflow opened, and a platform that fails only after the
+          # merge would need another release.
+          if [ "$LANGUAGE" != js ]; then
+            gh workflow run python-packages.yml --ref "$branch"
+          fi

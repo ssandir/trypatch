@@ -7,6 +7,7 @@
 
 | Language | Package | Start here |
 | --- | --- | --- |
-| JavaScript, TypeScript | [`@ssandir/trypatch`](https://www.npmjs.com/package/@ssandir/trypatch) | [README](js/README.md), [docs](https://trypatch.dev/docs/) |
+| JavaScript, TypeScript | [`@ssandir/trypatch`](https://www.npmjs.com/package/@ssandir/trypatch) | [README](js/README.md), [docs](https://trypatch.dev/docs/js/) |
+| Python | [`trypatch`](https://pypi.org/project/trypatch/) | [README](python/README.md), [docs](https://trypatch.dev/docs/python/) |
 
 [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [License](LICENSE)

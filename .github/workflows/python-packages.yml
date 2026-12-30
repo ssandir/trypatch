@@ -11,14 +11,17 @@ on:
       - rust-toolchain.toml
       - python/binding/**
       - python/pyproject.toml
+  # From prepare-release.yml, and by hand.
   workflow_dispatch:
+  # From release.yml.
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
   group: python-packages-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   source:
