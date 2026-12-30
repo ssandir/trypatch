@@ -157,5 +157,7 @@ def test_needs_either_an_ai_or_a_custom_investigation() -> None:
 
 
 def test_rejects_custom_errors_that_arent_exception_classes() -> None:
-    with pytest.raises(TrypatchConfigError, match="have to be exception classes, not OutOfStock"):
+    with pytest.raises(
+        TrypatchConfigError, match="custom_errors of CustomInvestigation takes exception classes, not OutOfStock"
+    ):
         CustomInvestigation(investigate=lambda _failed_call: 5, custom_errors=[OutOfStock("pen")])  # type: ignore[list-item]

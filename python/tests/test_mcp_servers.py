@@ -262,3 +262,9 @@ def test_rejects_a_server_name_the_ai_couldnt_use() -> None:
         get_price(
             None, ScriptedProvider("claude", []), mcp_servers=[McpServer(name="my shop", connect=connect_to_prices)]
         )
+
+
+def test_rejects_one_text_instead_of_a_list_of_allowed_tools() -> None:
+    server = McpServer(name="shop", connect=connect_to_prices, allowed_tools="find_price")
+    with pytest.raises(TrypatchConfigError, match='string "find_price", expected a sequence'):
+        get_price(None, ScriptedProvider("claude", []), mcp_servers=[server])

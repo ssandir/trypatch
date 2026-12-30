@@ -5,6 +5,7 @@ from typing import Any
 
 import pydantic
 
+from .checks import check_exception_class
 from .described_types import describe_parameters, describe_type
 
 
@@ -22,7 +23,11 @@ class CustomError:
     """The type of the one value the exception is created with, such as `str` for a message. By default, the AI fills in the
     parameters of the class's own `__init__`."""
     propagate: bool = False
-    """Whether the caller gets this exception. Otherwise it's logged, and the caller gets the original error."""
+    """Whether the caller gets this exception and its subclasses. Otherwise it's logged, and the caller gets the original
+    error."""
+
+    def __post_init__(self) -> None:
+        check_exception_class(self.error_class, "error_class of CustomError")
 
 
 @dataclass(frozen=True)

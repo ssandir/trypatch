@@ -49,10 +49,7 @@ def _describe_tools(tools: Sequence[Tool[..., Any]]) -> list[dict[str, object]]:
 
 
 def _describe_mcp_server(server: McpServer) -> dict[str, object]:
-    return {
-        "name": server.name,
-        "allowedTools": None if server.allowed_tools is None else list(server.allowed_tools),
-    }
+    return {"name": server.name, "allowedTools": server.allowed_tools}
 
 
 def _describe_custom_error(custom_error: CustomErrorFactory) -> dict[str, object]:

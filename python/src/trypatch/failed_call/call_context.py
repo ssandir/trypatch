@@ -5,7 +5,7 @@ from typing import Any
 from .call import FailedCall
 from .error_text import format_error
 from .stored_attributes import read_error_attributes, read_stored_attributes
-from .value_text import MAX_TOTAL_CHARACTERS, format_value
+from .value_text import format_value, shorten_text
 
 
 def read_call_context(failed_call: FailedCall, root: str, path: Sequence[str | int]) -> str:
@@ -14,7 +14,7 @@ def read_call_context(failed_call: FailedCall, root: str, path: Sequence[str | i
     for key in path:
         value = _read_inner_value(value, key)
     if isinstance(value, str):
-        return value[:MAX_TOTAL_CHARACTERS]
+        return shorten_text(value)
     return format_error(value) if isinstance(value, BaseException) else format_value(value)
 
 

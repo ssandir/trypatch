@@ -1,15 +1,17 @@
 import reprlib
 import sys
 
-from .stored_attributes import read_stored_attributes
+from .stored_attributes import read_error_attributes, read_stored_attributes
 
 MAX_TOTAL_CHARACTERS = 100_000
-# With 8, 100 products and categories that list each other take seconds and millions of characters.
 MAX_NESTED_VALUES = 6
 
 
 def format_value(value: object) -> str:
-    text = ValuePrinter().repr(value)
+    return shorten_text(ValuePrinter().repr(value))
+
+
+def shorten_text(text: str) -> str:
     hidden = len(text) - MAX_TOTAL_CHARACTERS
     return text if hidden <= 0 else f"{text[:MAX_TOTAL_CHARACTERS]}... {hidden} more characters"
 
@@ -33,9 +35,15 @@ class ValuePrinter(reprlib.Repr):
         )
 
         self._outer_values: list[object] = []
+        self._started_values = 0
 
     def repr1(self, x: object, level: int) -> str:
         """`reprlib` calls it for every value."""
+        self._started_values += 1
+        # Objects that list each other can print millions of values. Each takes at least one character, so none after this
+        # many would be visible.
+        if self._started_values > MAX_TOTAL_CHARACTERS:
+            return "..."
         # Objects often point back at each other, such as an order and its customer.
         if any(x is outer for outer in self._outer_values):
             return "<circular>"
@@ -49,7 +57,7 @@ class ValuePrinter(reprlib.Repr):
         """`reprlib` calls it for every value that isn't a number, a text or a plain list, dict or similar."""
         try:
             if isinstance(x, BaseException):
-                return self._print_attributes(x, {"message": str(x), **read_stored_attributes(x)}, level)
+                return self._print_attributes(x, read_error_attributes(x), level)
             if isinstance(x, dict):
                 return f"{type(x).__name__}({self.repr_dict(dict(x), level)})"
             if isinstance(x, list):

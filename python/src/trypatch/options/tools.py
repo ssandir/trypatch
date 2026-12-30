@@ -57,6 +57,10 @@ def tool(
     def create_tool(function: Any) -> Tool[..., Any]:
         if not isinstance(function, FunctionType | MethodType):
             raise TrypatchConfigError(f"A tool has to be a function or a bound method, not a {type(function).__name__}")
+        if isinstance(function, FunctionType) and function.__code__.co_varnames[:1] == ("self",):
+            raise TrypatchConfigError(
+                f"{function.__qualname__} has no object to run on, so pass the method of one, such as tool(prices.find)"
+            )
         # Providers refuse other characters.
         tool_name = re.sub(r"[^a-zA-Z0-9_-]", "_", name or function.__name__)
         tool_description = description or inspect.getdoc(function)

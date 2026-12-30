@@ -23,6 +23,10 @@ OUTCOME_SOURCES: dict[str, OutcomeSource] = {
 }
 
 
+class InvestigationFailed(Exception):
+    """Not a `RuntimeError`, because the caller would get it when that is a custom error with `propagate=True`."""
+
+
 async def run_steps(
     investigation: Investigation,
     runtime: Runtime,
@@ -75,12 +79,12 @@ async def run_steps(
                     await held_limiter_slot.aclose()
                     reply = None
                 case "failed":
-                    raise RuntimeError(step["message"])
+                    raise InvestigationFailed(step["message"])
                 case unknown:
-                    raise RuntimeError(f"The core asked for an unknown step: {unknown}")
+                    raise InvestigationFailed(f"The core asked for an unknown step: {unknown}")
             step = json.loads(investigation.next_step(json.dumps(reply)))
     if resolved_outcome is None:
-        raise RuntimeError("The investigation finished without an outcome")
+        raise InvestigationFailed("The investigation finished without an outcome")
     return resolved_outcome
 
 

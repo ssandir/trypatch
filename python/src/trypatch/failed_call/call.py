@@ -75,7 +75,11 @@ def read_failed_call(
     duration_ms: int,
     deploy_context: DeployContext | None = None,
 ) -> FailedCall:
-    bound = _read_signature(function).bind(*args, **kwargs)
+    try:
+        bound = _read_signature(function, follow_wrapped=True).bind(*args, **kwargs)
+    except TypeError:
+        # A decorator below trypatch can take other arguments than the function it wraps, such as one that opens a session.
+        bound = _read_signature(function, follow_wrapped=False).bind(*args, **kwargs)
     bound.apply_defaults()
     arguments = dict(bound.arguments)
     function_name = _remove_enclosing_functions(function.__qualname__)
@@ -97,11 +101,13 @@ def read_failed_call(
     )
 
 
-def _read_signature(function: FunctionType) -> inspect.Signature:
+def _read_signature(function: FunctionType, *, follow_wrapped: bool) -> inspect.Signature:
     if sys.version_info >= (3, 14):
         # Otherwise it raises when a type hint uses a name that is only imported for type checkers.
-        return inspect.signature(function, annotation_format=annotationlib.Format.FORWARDREF)
-    return inspect.signature(function)
+        return inspect.signature(
+            function, follow_wrapped=follow_wrapped, annotation_format=annotationlib.Format.FORWARDREF
+        )
+    return inspect.signature(function, follow_wrapped=follow_wrapped)
 
 
 def _remove_enclosing_functions(qualified_name: str) -> str:

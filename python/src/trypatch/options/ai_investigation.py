@@ -1,3 +1,4 @@
+import inspect
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, AbstractContextManager
 from dataclasses import dataclass, field
@@ -5,6 +6,7 @@ from typing import Any, Literal
 
 import httpx2
 
+from ..errors import TrypatchConfigError
 from ..failed_call.call import FailedCall
 from .core_names import CORE_NAMES
 from .custom_errors import CustomError
@@ -101,6 +103,11 @@ class InvestigationBehavior:
     allow_safe_toolbox: bool = True
     """Whether the AI also gets trypatch's own tools, which wait, encode and decode text, and read parts of the failed call
     the prompt cut short."""
+
+    def __post_init__(self) -> None:
+        for name, function in {"prompt": self.prompt, "sanitize_args": self.sanitize_args}.items():
+            if inspect.iscoroutinefunction(function):
+                raise TrypatchConfigError(f"The {name} of InvestigationBehavior can't be async")
 
 
 @dataclass(frozen=True, kw_only=True)

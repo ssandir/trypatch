@@ -1,5 +1,7 @@
 import datetime
+import functools
 import sys
+from collections.abc import Callable
 from types import FunctionType
 
 import pytest
@@ -47,6 +49,20 @@ def test_reads_a_function_with_a_type_hint_only_type_checkers_know() -> None:
     names: dict[str, object] = {}
     exec("def total(prices: Sequence[int]) -> None: ...", names)  # noqa: S102
     assert read_call(names["total"], [1]).arguments == {"prices": [1]}
+
+
+def test_names_the_arguments_a_decorator_below_was_called_with() -> None:
+    def with_session(function: Callable[..., None]) -> Callable[..., None]:
+        @functools.wraps(function)
+        def call_with_session(*args: object, **kwargs: object) -> None:
+            function("session", *args, **kwargs)
+
+        return call_with_session
+
+    @with_session
+    def save(session: str, sku: str) -> None: ...
+
+    assert read_call(save, "pen").arguments == {"args": ("pen",), "kwargs": {}}
 
 
 def test_raises_when_the_arguments_dont_fit_the_function() -> None:

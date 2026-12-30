@@ -14,6 +14,11 @@ def check_timeout(timeout_ms: int | None, limited: str) -> int | None:
     return timeout_ms
 
 
+def check_exception_class(error_class: object, option: str) -> None:
+    if not (isinstance(error_class, type) and issubclass(error_class, Exception)):
+        raise TrypatchConfigError(f"{option} takes exception classes, not {error_class!r}")
+
+
 def reject_async_functions(sync_function: FunctionType, passed_functions: dict[str, Callable[..., Any] | None]) -> None:
     for name, passed_function in passed_functions.items():
         if inspect.iscoroutinefunction(passed_function):

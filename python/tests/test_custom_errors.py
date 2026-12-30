@@ -1,5 +1,6 @@
 import threading
 
+import httpx2
 import pydantic
 import pytest
 from scripted_provider import ScriptedProvider, write_answer
@@ -65,3 +66,24 @@ def test_rejects_an_init_the_ai_cant_fill_in() -> None:
 
     with pytest.raises(TrypatchConfigError, match="custom error LockLost can't be described to the AI"):
         raise_custom_error(CustomError(error_class=LockLost), {})
+
+
+def test_rejects_an_instance_instead_of_the_class() -> None:
+    with pytest.raises(TrypatchConfigError, match="error_class of CustomError takes exception classes, not SoldOut"):
+        CustomError(error_class=SoldOut())  # type: ignore[arg-type]
+
+
+def test_a_failed_investigation_isnt_a_custom_error() -> None:
+    provider = ScriptedProvider("claude", [httpx2.Response(401, text="invalid key")])
+
+    @trypatch(
+        ai_investigation=AiInvestigation(
+            investigation_provider=provider.create_options(is_async=False),
+            custom_errors=[CustomError(error_class=RuntimeError, propagate=True)],
+        )
+    )
+    def get_price() -> int:
+        raise ValueError("original")
+
+    with pytest.raises(ValueError, match="original"):
+        get_price()
