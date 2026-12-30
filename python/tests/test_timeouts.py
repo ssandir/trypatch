@@ -5,6 +5,7 @@ import threading
 import time
 from collections.abc import Callable, Coroutine, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 from typing import Any
 
 import anyio
@@ -117,7 +118,8 @@ def test_stops_waiting_for_a_provider(
     started = time.monotonic()
     with pytest.raises(ValueError, match="no price"):
         get_price(ai_investigation, event_loop=event_loop, timeout_ms=800)
-    assert 0.8 <= time.monotonic() - started < 3
+    # A little less than 0.8, because of the clock steps on Windows.
+    assert 0.75 < time.monotonic() - started < 3
     assert "TrypatchTimeoutError: Investigation timed out after 800 ms" in caplog.text
     assert slow_provider.sent_blanks > 1
 
@@ -145,6 +147,25 @@ def test_stops_waiting_to_ask_again(event_loop: str | None, caplog: pytest.LogCa
     with pytest.raises(ValueError, match="no price"):
         get_price(investigate(overloaded, is_async=event_loop is not None), event_loop=event_loop, timeout_ms=100)
     assert time.monotonic() - started < 2
+    assert "Investigation timed out after 100 ms" in caplog.text
+
+
+def test_a_clock_that_moves_in_steps_doesnt_hide_that_the_time_is_over(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    step_seconds = 1 / 64
+    steps = 0
+
+    def sleep(seconds: float) -> None:
+        nonlocal steps
+        steps += int(seconds / step_seconds)
+
+    clock = SimpleNamespace(monotonic=lambda: steps * step_seconds, sleep=sleep)
+    monkeypatch.setattr("trypatch.investigation.runtimes.time", clock)
+    monkeypatch.setattr("trypatch.investigation.runtimes._CLOCK_STEP_SECONDS", step_seconds)
+    overloaded = httpx2.Response(529, headers={"retry-after": "30"}, text="overloaded")
+    with pytest.raises(ValueError, match="no price"):
+        get_price(investigate(overloaded, is_async=False), event_loop=None, timeout_ms=100)
     assert "Investigation timed out after 100 ms" in caplog.text
 
 

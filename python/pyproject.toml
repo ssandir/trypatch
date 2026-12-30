@@ -50,6 +50,8 @@ editable-profile = "dev"
 [tool.cibuildwheel]
 # 3.12 builds the package, and the newest version only tests the same one.
 build = ["cp312-*", "cp315-*"]
+# The default also builds for 32-bit Windows.
+archs = ["auto64"]
 build-frontend = "build[uv]"
 before-all = "rustup toolchain install"
 test-groups = ["test"]

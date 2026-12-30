@@ -61,6 +61,10 @@ class Runtime(Protocol):
         ...
 
 
+# About 16 ms on Windows with Python 3.12, and far below 1 ms everywhere else.
+_CLOCK_STEP_SECONDS = time.get_clock_info("monotonic").resolution
+
+
 class DeadlinePassed(BaseException):
     """Stops everything up to where the deadline was set. Not an `Exception`, so that nothing in between takes it for a
     failed tool, as with `asyncio.CancelledError`."""
@@ -88,7 +92,9 @@ class SyncRuntime:
             raise _create_timeout_error(milliseconds, limited) from None
 
     def _raise_if_deadline_passed(self) -> None:
-        if self._get_seconds_left() == 0:
+        seconds_left = self._get_seconds_left()
+        # After waiting until the deadline, the clock can still be up to one step behind it.
+        if seconds_left is not None and seconds_left <= _CLOCK_STEP_SECONDS:
             raise DeadlinePassed
 
     def _get_seconds_left(self) -> float | None:
