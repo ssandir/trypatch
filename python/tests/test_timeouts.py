@@ -118,7 +118,7 @@ def test_stops_waiting_for_a_provider(
     started = time.monotonic()
     with pytest.raises(ValueError, match="no price"):
         get_price(ai_investigation, event_loop=event_loop, timeout_ms=800)
-    # A little less than 0.8, because of the clock steps on Windows.
+    # A little less than 0.8, because the last moments count as no time left.
     assert 0.75 < time.monotonic() - started < 3
     assert "TrypatchTimeoutError: Investigation timed out after 800 ms" in caplog.text
     assert slow_provider.sent_blanks > 1
@@ -150,19 +150,17 @@ def test_stops_waiting_to_ask_again(event_loop: str | None, caplog: pytest.LogCa
     assert "Investigation timed out after 100 ms" in caplog.text
 
 
-def test_a_clock_that_moves_in_steps_doesnt_hide_that_the_time_is_over(
+def test_a_wait_that_ends_slightly_early_still_ends_the_investigation(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    step_seconds = 1 / 64
-    steps = 0
+    now_seconds = 0.0
 
     def sleep(seconds: float) -> None:
-        nonlocal steps
-        steps += int(seconds / step_seconds)
+        nonlocal now_seconds
+        now_seconds += seconds - 0.03
 
-    clock = SimpleNamespace(monotonic=lambda: steps * step_seconds, sleep=sleep)
+    clock = SimpleNamespace(monotonic=lambda: now_seconds, sleep=sleep)
     monkeypatch.setattr("trypatch.investigation.runtimes.time", clock)
-    monkeypatch.setattr("trypatch.investigation.runtimes._CLOCK_STEP_SECONDS", step_seconds)
     overloaded = httpx2.Response(529, headers={"retry-after": "30"}, text="overloaded")
     with pytest.raises(ValueError, match="no price"):
         get_price(investigate(overloaded, is_async=False), event_loop=None, timeout_ms=100)
