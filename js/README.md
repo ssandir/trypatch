@@ -6,7 +6,7 @@
 
 [`@ssandir/trypatch`](https://github.com/ssandir/trypatch) · [Docs](https://trypatch.dev/docs/js/)
 
-**Production-ready error recovery.** When a method fails, `@trypatch` investigates the error immediately at runtime and returns the value the method should have returned, by running your tools or having the AI build it. Sensitive data stays local. If no correct value can be produced, the method rethrows its original error. Fully customizable behavior.
+**Production-ready error recovery.** When a method or function fails, `@trypatch` investigates the error immediately at runtime and returns the value it should have returned, by running your tools or having the AI build it. Sensitive data stays local. If no correct value can be produced, the caller gets the original error. Fully customizable behavior.
 
 - 🔍 **On-the-fly recovery**: the AI investigates the failed call and returns its value. [How recovery works](docs/recovery.md)
 - 🛡️ **Schema-checked values**: a value the AI builds is validated against your `resultSchema` (Zod or JSON Schema). [Schemas](docs/schemas.md)
@@ -59,9 +59,11 @@ export class PricingService {
 
 When `getQuote` fails, the AI works out the `Quote` it should have returned. The value is validated against `QuoteSchema` and returned as if `getQuote` had succeeded; if there's no correct `Quote`, `getQuote` rethrows its original error.
 
+For a function outside a class, call `trypatch(options)` with it. [Plain functions](docs/recovery.md#plain-functions)
+
 ## Documentation
 
-- [How recovery works](docs/recovery.md): outcomes, fallbacks, custom investigations, decorator dialects
+- [How recovery works](docs/recovery.md): plain functions, outcomes, fallbacks, custom investigations, decorator dialects
 - [Tools](docs/tools.md): investigation and result tools, the tool loop, the built-in safe toolbox
 - [MCP servers](docs/mcp-servers.md)
 - [Redaction](docs/redaction.md)

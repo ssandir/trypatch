@@ -15,7 +15,7 @@ export type AnyMethodContext = ClassMethodDecoratorContext<unknown, AnyMethod>
  * than coerced into one pretend-universal shape. `name`/`static`/`private` are real for both
  * dialects; the dialect-specific fields (`context` vs. `target`/`descriptor`) are kept around
  * for anything else worth extracting later (e.g. legacy's `descriptor` still carries
- * `enumerable`/`configurable`/`writable`).
+ * `enumerable`/`configurable`/`writable`). A plain function has no member to describe, only a name.
  */
 export type MethodDescriptor =
     | {
@@ -36,15 +36,23 @@ export type MethodDescriptor =
         target: object
         descriptor: PropertyDescriptor
     }
+    | {
+        dialect: 'plainFunction'
+        name: string
+        method: AnyMethod
+        static: false
+        private: false
+    }
 
 /**
- * The failed call, as passed to callbacks, custom prompts, `getSignal` and `investigate`.
+ * The failed call, as passed to callbacks, custom prompts, `getSignal` and `investigate`. For a wrapped plain
+ * function, the fields about the method describe the function.
  * @group Types
  */
 export type InvestigationContext = {
     /** What the decorated method threw or rejected with. */
     error: unknown
-    /** The method's name; `String(symbol)` for a symbol-named method. */
+    /** The method's name; `String(symbol)` for a symbol-named method, `(anonymous)` for a plain function without a name. */
     methodName: string
     /**
      * The decorated method's code as loaded at runtime (`Function.prototype.toString()`), so compiled
@@ -393,4 +401,16 @@ export type Stage3MethodDecorator<ResultSchema extends Schema> = <
 > (
     originalMethod: (this: This, ...args: Args) => Return,
     context: ClassMethodDecoratorContext<This, (this: This, ...args: Args) => Return>,
+) => (this: This, ...args: Args) => Return
+
+/**
+ * The shape {@link trypatch} returns for wrapping a plain function; it requires the function to return `Promise` of the `resultSchema` type.
+ * @group Decorator
+ */
+export type FunctionWrapper<ResultSchema extends Schema> = <
+    This,
+    Args extends unknown[],
+    Return extends Promise<SchemaInfer<ResultSchema>>,
+> (
+    originalFunction: (this: This, ...args: Args) => Return,
 ) => (this: This, ...args: Args) => Return

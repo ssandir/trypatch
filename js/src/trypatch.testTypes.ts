@@ -39,6 +39,20 @@ trypatch({
     mockMethodDecoratorContext('run'),
 )
 
+trypatch({
+    aiInvestigation: { resultSchema, investigationProvider },
+})(
+    // @ts-expect-error - a wrapped function's return type must match resultSchema too
+    mismatchedReturnMethod,
+)
+
+trypatch({
+    aiInvestigation: { resultSchema, investigationProvider },
+})(
+    // @ts-expect-error - a wrapped function must return a Promise too
+    syncMethod,
+)
+
 const zodErrorSchema = z.object({
     message: z.string(),
     code: z.number(),

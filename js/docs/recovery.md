@@ -8,6 +8,16 @@ When a decorated method throws or rejects, `@trypatch` investigates the failure 
 
 {@includeCode ../examples/quick-start.ts#quick-start}
 
+## Plain functions
+
+JavaScript has no decorators for plain functions, so call `trypatch(options)` with the function instead. What these guides say about decorated methods applies to it too.
+
+{@includeCode ../examples/plain-function.ts#plain-function}
+
+- Only calls to the returned function are recovered, not calls to the original.
+- {@linkcode InvestigationContext.methodName | methodName} is the original function's name, or `(anonymous)` when it has none, like an inline arrow function. Wrap a named function so the AI sees what was called.
+- Minifiers shorten or remove function names, but usually keep method names.
+
 ## The investigation
 
 - trypatch passes the failure to the investigation as an {@link InvestigationContext}: the error, the method's name, arguments and source, and the call's timing.
@@ -60,4 +70,4 @@ Only three errors replace the original:
 
 - Decorated methods must return a `Promise` (or be `async`): the wrapper always returns one, since recovering a value is async.
 - `@trypatch` works with standard (stage-3) decorators and TypeScript's legacy `experimentalDecorators` (NestJS, TypeORM, ...), with no configuration.
-- With stage-3 decorators, a method that doesn't return `Promise` of the `resultSchema` type is a compile error. Legacy decorators can't see the return type, so declare it yourself.
+- A plain function or stage-3 decorated method that doesn't return `Promise` of the `resultSchema` type is a compile error. Legacy decorators can't see the return type, so declare it yourself.

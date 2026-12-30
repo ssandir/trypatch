@@ -47,7 +47,7 @@ describe('trypatch', () => {
         return model
     }
 
-    describe('as a plain function', () => {
+    describe('trypatch called directly on a method', () => {
         const zodSchema = z.object({
             inStock: z.boolean(),
         })
@@ -194,21 +194,21 @@ describe('trypatch', () => {
             expect(() => callDecorator(jest.fn(), { kind: 'field', name: 'run' }))
                 .toThrow(TrypatchFatalError)
             expect(() => callDecorator(jest.fn(), { kind: 'field', name: 'run' }))
-                .toThrow('trypatch can only decorate methods')
+                .toThrow('trypatch can only wrap functions and methods')
         })
 
         it('should throw when the legacy descriptor has no function value', () => {
             expect(() => callDecorator({}, 'run', { get: () => 1, enumerable: true, configurable: true }))
                 .toThrow(TrypatchFatalError)
             expect(() => callDecorator({}, 'run', { get: () => 1, enumerable: true, configurable: true }))
-                .toThrow('trypatch can only decorate methods')
+                .toThrow('trypatch can only wrap functions and methods')
         })
 
-        it('should throw when called with neither decorator shape', () => {
+        it('should throw when called with a class', () => {
             expect(() => callDecorator(class Foo {}))
                 .toThrow(TrypatchFatalError)
             expect(() => callDecorator(class Foo {}))
-                .toThrow('trypatch can only decorate methods')
+                .toThrow('trypatch can only wrap functions and methods')
         })
 
         it('should throw when created with AI options that would fail every investigation', () => {
@@ -254,6 +254,57 @@ describe('trypatch', () => {
                     customErrors: [{ name: 'RetryableError', errorConstructor: class RetryableError extends Error {}, errorParameterSchema: invalidSchema }],
                 },
             })).toThrow('customErrors entry RetryableError errorParameterSchema is not a valid JSON Schema')
+        })
+    })
+
+    describe('trypatch on a plain function', () => {
+        const productUnavailable = new Error('product unavailable')
+
+        async function fetchProduct (_productId: string): Promise<Product> {
+            return await Promise.reject(productUnavailable)
+        }
+
+        it('should return the recovered value and pass the failed call to the investigation', async () => {
+            const investigate = jest.fn((_ctx: InvestigationContext) => Promise.resolve({ inStock: true }))
+            const getProduct = trypatch({ customInvestigation: { investigate } })(fetchProduct)
+
+            await expect(getProduct('product-1')).resolves.toEqual({ inStock: true })
+            expect(investigate.mock.calls[0]?.[0]).toMatchObject({
+                error: productUnavailable,
+                methodName: 'fetchProduct',
+                methodSource: fetchProduct.toString(),
+                args: ['product-1'],
+                methodMetadata: { static: false, private: false },
+            })
+        })
+
+        it('should reject with the function\'s own error when the investigation produces no value', async () => {
+            const getProduct = trypatch({
+                customInvestigation: { investigate: () => Promise.reject(new Error('investigation failed')) },
+            })(fetchProduct)
+
+            await expect(getProduct('product-1')).rejects.toBe(productUnavailable)
+        })
+
+        it('should name a function without a name (anonymous)', async () => {
+            const getMethodName = trypatch({
+                customInvestigation: { investigate: ctx => Promise.resolve(ctx.methodName) },
+            })((): Promise<string> => Promise.reject(new Error('failed')))
+
+            await expect(getMethodName()).resolves.toBe('(anonymous)')
+        })
+
+        it('should call the function with the caller\'s this', async () => {
+            const warehouse = {
+                stock: 3,
+                countStock: trypatch({ customInvestigation: { investigate: () => Promise.resolve(0) } })(
+                    function (this: { stock: number }): Promise<number> {
+                        return Promise.resolve(this.stock)
+                    },
+                ),
+            }
+
+            await expect(warehouse.countStock()).resolves.toBe(3)
         })
     })
 
