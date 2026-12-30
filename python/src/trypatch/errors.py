@@ -1,6 +1,6 @@
 class TrypatchConfigError(Exception):
-    """The options can't work. Raised when the function is decorated, or on its first call when its return type is only
-    defined after it."""
+    """The options can't work. Raised when an option is created or the function is decorated, or on the first call when the
+    return type is only defined after the function."""
 
 
 class TrypatchFatalError(Exception):

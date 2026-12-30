@@ -13,7 +13,7 @@ from ..errors import TrypatchConfigError, TrypatchFatalError
 from ..failed_call.call import FailedCall
 from ..failed_call.core_json import convert_to_core_json
 from ..failed_call.source_code import read_source_code
-from ..options.ai_investigation import AiInvestigation
+from ..options.ai_investigation import AiInvestigation, InvestigationBehavior
 from ..options.checks import reject_async_functions
 from ..options.core_options import create_core_function
 from ..options.custom_errors import prepare_custom_error
@@ -43,7 +43,7 @@ class AiInvestigator:
             *[definition.error_class for definition in options.custom_errors if definition.propagate],
         )
         self._memory_storage = MemoryStorage(options.memory)
-        self._custom_errors = [prepare_custom_error(definition) for definition in options.custom_errors]
+        self._custom_error_factories = [prepare_custom_error(definition) for definition in options.custom_errors]
         self._source_code = _read_allowed_source_code(function, options)
         self._prepared: tuple[DecoratedFunction, OutcomeApplier] | None = None
         try:
@@ -65,8 +65,10 @@ class AiInvestigator:
 
     def _prepare(self) -> tuple[DecoratedFunction, OutcomeApplier]:
         result_type = read_result_type(self._function, self._options.result_schema)
-        core_function = create_core_function(self._options, result_type, self._custom_errors)
-        return core_function, OutcomeApplier(self._options, result_type, self._custom_errors, self.propagating_errors)
+        core_function = create_core_function(self._options, result_type, self._custom_error_factories)
+        return core_function, OutcomeApplier(
+            result_type, self._options.result_tools, self._custom_error_factories, self.propagating_errors
+        )
 
     def create_runtime(self) -> Runtime:
         # `Any`, because `_check_http_client` checked that it fits the function, which type checkers can't see.
@@ -77,11 +79,7 @@ class AiInvestigator:
         """Returns what the caller gets, or raises."""
         core_function, outcome_applier = self.prepare_unless_done()
         behavior = self._options.investigation_behavior
-        sanitized_call = failed_call
-        if behavior.sanitize_args is not None:
-            # A copy, because the callbacks get the original arguments.
-            sanitized_arguments = behavior.sanitize_args(dict(failed_call.arguments))
-            sanitized_call = dataclasses.replace(failed_call, arguments=sanitized_arguments)
+        sanitized_call = _sanitize_arguments(failed_call, behavior)
         core_json = convert_to_core_json(
             sanitized_call,
             function_kind="Python async function" if self._is_async else "Python function",
@@ -108,6 +106,14 @@ class AiInvestigator:
             outcome.explanation,
         )
         return outcome.result
+
+
+def _sanitize_arguments(failed_call: FailedCall, behavior: InvestigationBehavior) -> FailedCall:
+    if behavior.sanitize_args is None:
+        return failed_call
+    # Another dict, because the callbacks get the original one.
+    sanitized_arguments = behavior.sanitize_args(dict(failed_call.arguments))
+    return dataclasses.replace(failed_call, arguments=sanitized_arguments)
 
 
 def _check_http_client(function: FunctionType, options: AiInvestigation, *, is_async: bool) -> None:

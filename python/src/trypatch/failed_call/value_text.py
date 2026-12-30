@@ -4,7 +4,7 @@ import sys
 from .stored_attributes import read_error_attributes, read_stored_attributes
 
 MAX_TOTAL_CHARACTERS = 100_000
-MAX_NESTED_VALUES = 6
+MAX_NESTING_DEPTH = 6
 
 
 def format_value(value: object) -> str:
@@ -23,7 +23,7 @@ class ValuePrinter(reprlib.Repr):
     def __init__(self) -> None:
         # The model can read the rest with the built-in tool read_call_context, so the prompt stays small.
         super().__init__(
-            maxlevel=MAX_NESTED_VALUES,
+            maxlevel=MAX_NESTING_DEPTH,
             maxdict=200,
             maxlist=100,
             maxtuple=100,

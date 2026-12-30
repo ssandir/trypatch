@@ -1,4 +1,3 @@
-import json
 from dataclasses import dataclass
 from types import FunctionType, MethodType
 from typing import Any
@@ -6,7 +5,7 @@ from typing import Any
 import pydantic
 
 from .checks import check_exception_class
-from .described_types import describe_parameters, describe_type
+from .described_types import create_parameters_type_adapter, create_type_adapter, parse_ai_value
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -40,7 +39,7 @@ class CustomErrorFactory:
     """`None` for an exception that is created without arguments."""
 
     def parse(self, parameters: object) -> Any:
-        return None if self.parameters_type is None else self.parameters_type.validate_json(json.dumps(parameters))
+        return None if self.parameters_type is None else parse_ai_value(parameters, self.parameters_type)
 
     def create(self, parameters: object) -> Exception:
         error_class = self.definition.error_class
@@ -58,10 +57,10 @@ def prepare_custom_error(definition: CustomError) -> CustomErrorFactory:
 def _read_parameters_type(definition: CustomError, name: str) -> pydantic.TypeAdapter[Any] | None:
     used_for = f"The parameters of custom error {name}"
     if definition.parameters is not None:
-        return describe_type(definition.parameters, used_for=used_for)
+        return create_type_adapter(definition.parameters, used_for=used_for)
     initialize = definition.error_class.__init__
-    # Python's own exceptions accept any arguments, so there is nothing the AI could fill in.
+    # Most of Python's own exceptions accept any arguments, so there is nothing the AI could fill in.
     if not isinstance(initialize, FunctionType):
         return None
     # Bound to something, so that `self` isn't one of the parameters.
-    return describe_parameters(MethodType(initialize, object()), used_for=used_for)
+    return create_parameters_type_adapter(MethodType(initialize, object()), used_for=used_for)

@@ -8,14 +8,12 @@ from typing import TYPE_CHECKING, Annotated, Any
 
 import pydantic
 import pytest
-from scripted_provider import ScriptedProvider, ToolCalls, write_answer
+from scripted_provider import FIVE, ScriptedProvider, ToolCalls, write_answer
 
 from trypatch import AiInvestigation, Tool, TrypatchConfigError, TrypatchFatalError, tool, trypatch
 
 if TYPE_CHECKING:
     from decimal import Decimal
-
-FIVE = write_answer({"type": "result", "result": 5})
 
 
 def recover_price(*replies: str | ToolCalls, **options: Any) -> tuple[int, ScriptedProvider]:

@@ -10,6 +10,7 @@ import anyio
 import httpx2
 import pydantic
 import pytest
+from event_loops import EVENT_LOOPS
 from pydantic.alias_generators import to_snake
 from scripted_provider import SERVICE_NAMES, ScriptedProvider, ServiceName, ToolCalls
 
@@ -147,7 +148,7 @@ def _without_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.usefixtures("_without_waiting")
 @pytest.mark.parametrize("service_name", SERVICE_NAMES)
-@pytest.mark.parametrize("event_loop", [None, "asyncio", "trio"], ids=["sync", "asyncio", "trio"])
+@EVENT_LOOPS
 @pytest.mark.parametrize("case", read_cases(), ids=lambda case: case["name"])
 def test_shared_case(case: dict[str, Any], event_loop: str | None, service_name: ServiceName) -> None:
     provider = ScriptedProvider(service_name, [convert_reply(reply) for reply in case["providerReplies"]])

@@ -40,9 +40,9 @@ async def run_steps(
     resolved_outcome: ResolvedOutcome | None = None
     # Also gives the slot back when the investigation ends before the core asks for that.
     async with AsyncExitStack() as held_limiter_slot:
-        reply: object = None
         step = json.loads(investigation.next_step())
         while step["type"] != "finished":
+            reply: object = None
             match step["type"]:
                 case "sendHttpRequest":
                     headers = [(name, value) for name, value in step["headers"]]
@@ -51,10 +51,8 @@ async def run_steps(
                     )
                 case "wait":
                     await runtime.wait(step["milliseconds"])
-                    reply = None
                 case "log":
                     logger.warning("%s", step["message"])
-                    reply = None
                 case "connectMcpServers":
                     reply = await tool_runner.connect_mcp_servers()
                 case "runTools":
@@ -68,16 +66,13 @@ async def run_steps(
                 case "applyOutcome":
                     source = OUTCOME_SOURCES[step["source"]]
                     resolved_outcome = await outcome_applier.apply(step["outcome"], source, runtime)
-                    reply = None
                     if step["outcome"]["type"] == "resultTool" and resolved_outcome.error is not None:
                         reply = summarize_error(resolved_outcome.error)
                 case "acquireLimiterSlot":
                     if limiter is not None:
                         await held_limiter_slot.enter_async_context(runtime.hold_limiter_slot(limiter))
-                    reply = None
                 case "releaseLimiterSlot":
                     await held_limiter_slot.aclose()
-                    reply = None
                 case "failed":
                     raise InvestigationFailed(step["message"])
                 case unknown:

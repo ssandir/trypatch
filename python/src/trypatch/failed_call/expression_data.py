@@ -7,7 +7,7 @@ from enum import Enum
 from numbers import Integral, Real
 
 from .stored_attributes import read_error_attributes, read_stored_attributes
-from .value_text import MAX_NESTED_VALUES, is_printed_by_python
+from .value_text import MAX_NESTING_DEPTH, is_printed_by_python
 
 # Whole numbers the core keeps exact.
 MIN_CORE_INTEGER = -(2**63)
@@ -20,8 +20,8 @@ def convert_to_expression_data(value: object) -> object:
     """JSON data that memory's expressions can compute with. The attributes have the same names as in the prompt, and what
     can't be read is `None`."""
     # Objects that list each other can be millions of values. Less deep, all of a list stays readable, not only its start.
-    for max_nested_values in range(MAX_NESTED_VALUES, 0, -1):
-        converter = _ExpressionDataConverter(max_nested_values)
+    for max_nesting_depth in range(MAX_NESTING_DEPTH, 0, -1):
+        converter = _ExpressionDataConverter(max_nesting_depth)
         converted = converter.convert(value, ())
         if converter.converted_values <= MAX_CONVERTED_VALUES:
             return converted
@@ -34,8 +34,8 @@ def keep_integer_exact(integer: int) -> int | str:
 
 
 class _ExpressionDataConverter:
-    def __init__(self, max_nested_values: int) -> None:
-        self._max_nested_values = max_nested_values
+    def __init__(self, max_nesting_depth: int) -> None:
+        self._max_nesting_depth = max_nesting_depth
         self.converted_values = 0
 
     def convert(self, value: object, outer_values: tuple[object, ...]) -> object:
@@ -57,7 +57,7 @@ class _ExpressionDataConverter:
             case bytes() | bytearray():
                 return {"$trypatch": {"bytes": b64encode(value).decode()}}
         # Objects often point back at each other, such as an order and its customer.
-        if len(outer_values) >= self._max_nested_values or any(value is outer for outer in outer_values):
+        if len(outer_values) >= self._max_nesting_depth or any(value is outer for outer in outer_values):
             return None
         try:
             return self._convert_inner_values(value, (*outer_values, value))

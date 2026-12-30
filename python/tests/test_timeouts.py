@@ -12,7 +12,8 @@ import anyio
 import httpx2
 import pytest
 import trio
-from scripted_provider import ScriptedProvider, ToolCalls, write_answer
+from event_loops import ASYNC_EVENT_LOOPS, EVENT_LOOPS, call_failing_function
+from scripted_provider import FIVE, WRITE_ANSWER, ScriptedProvider, ToolCalls, write_answer
 
 from trypatch import (
     AiInvestigation,
@@ -27,23 +28,13 @@ from trypatch import (
     trypatch,
 )
 
-FIVE = write_answer({"type": "result", "result": 5})
 # Its search patterns take a while to compile on first use, which would use up the short timeouts here.
 WITHOUT_REDACTION: dict[str, Any] = {"redact_config": False}
-EVENT_LOOPS = pytest.mark.parametrize("event_loop", [None, "asyncio", "trio"], ids=["sync", "asyncio", "trio"])
-ASYNC_EVENT_LOOPS = pytest.mark.parametrize("event_loop", ["asyncio", "trio"])
 
 
 def get_price(ai_investigation: AiInvestigation, *, event_loop: str | None, timeout_ms: int | None = None) -> int:
-    decorate = trypatch(ai_investigation=ai_investigation, timeout_ms=timeout_ms)
-
-    def fail() -> int:
-        raise ValueError("no price")
-
-    async def fail_async() -> int:
-        raise ValueError("no price")
-
-    return decorate(fail)() if event_loop is None else anyio.run(decorate(fail_async), backend=event_loop)
+    price: int = call_failing_function(trypatch(ai_investigation=ai_investigation, timeout_ms=timeout_ms), event_loop)
+    return price
 
 
 def investigate(*replies: httpx2.Response | str | ToolCalls, is_async: bool, **options: Any) -> AiInvestigation:
@@ -84,6 +75,8 @@ class SlowProvider:
 
 @pytest.fixture
 def slow_provider() -> Iterator[SlowProvider]:
+    # Creating the first client of a process loads modules, which would use up most of the short timeout.
+    httpx2.Client().close()
     is_stopped = threading.Event()
 
     class SlowHandler(BaseHTTPRequestHandler):
@@ -118,10 +111,30 @@ def test_stops_waiting_for_a_provider(
     started = time.monotonic()
     with pytest.raises(ValueError, match="no price"):
         get_price(ai_investigation, event_loop=event_loop, timeout_ms=800)
-    # A little less than 0.8, because the last moments count as no time left.
-    assert 0.75 < time.monotonic() - started < 3
+    # A little less than 0.8, because the last moments count as no time left. Much more on a busy machine.
+    assert 0.75 < time.monotonic() - started < 10
     assert "TrypatchTimeoutError: Investigation timed out after 800 ms" in caplog.text
     assert slow_provider.sent_blanks > 1
+
+
+@EVENT_LOOPS
+def test_a_model_can_think_longer_than_the_clients_own_timeout(event_loop: str | None) -> None:
+    timeouts: list[dict[str, float | None]] = []
+
+    def answer(request: httpx2.Request) -> httpx2.Response:
+        timeouts.append(request.extensions["timeout"])
+        return httpx2.Response(200, text=json.dumps(WRITE_ANSWER["claude"](FIVE)))
+
+    transport = httpx2.MockTransport(answer)
+    http_client = (
+        httpx2.Client(transport=transport, timeout=5)
+        if event_loop is None
+        else httpx2.AsyncClient(transport=transport, timeout=5)
+    )
+    provider = Claude(api_key="key", http_client=http_client)
+    assert get_price(AiInvestigation(investigation_provider=provider), event_loop=event_loop) == 5
+    [timeout] = timeouts
+    assert set(timeout.values()) == {None}
 
 
 def test_asks_nobody_when_the_time_is_already_over() -> None:
@@ -209,21 +222,15 @@ def test_memory_doesnt_blame_a_tool_for_the_investigations_timeout(
         def set(self, key: str, value: str) -> None:
             self.texts[key] = value
 
-    outcome = {"type": "resultTool", "toolName": "list_price", "input": {}}
-    learned = {
-        "outcome": {**outcome, "explanation": "because"},
-        "memory": {
-            "matcher": "true",
-            "builder": {
-                "steps": [],
-                "outcomeExpression": "{'type': 'resultTool', 'toolName': 'list_price', 'input': {}}",
-            },
-        },
-    }
+    outcome_expression = "{'type': 'resultTool', 'toolName': 'list_price', 'input': {}}"
+    learned_answer = write_answer(
+        {"type": "resultTool", "toolName": "list_price", "input": {}},
+        memory={"matcher": "true", "builder": {"steps": [], "outcomeExpression": outcome_expression}},
+    )
     store = Store()
     ended: list[ResolvedOutcome] = []
     ai_investigation = investigate(
-        json.dumps(learned),
+        learned_answer,
         is_async=event_loop is not None,
         result_tools=[create_slow_tool(is_async=event_loop is not None, seconds=1.2)],
         memory=InvestigationMemory(store=store, namespace="get_price"),

@@ -37,8 +37,8 @@ class HttpResponse:
 class Runtime(Protocol):
     """Belongs to one failed call."""
 
-    def limit_time(self, milliseconds: int | None, limited: str) -> AbstractAsyncContextManager[None]:
-        """Raises `TrypatchTimeoutError` when the code inside takes longer. `limited` says in its message what that was."""
+    def limit_time(self, milliseconds: int | None, name_in_error: str) -> AbstractAsyncContextManager[None]:
+        """Raises `TrypatchTimeoutError` when the code inside takes longer."""
         ...
 
     async def send_http_request(self, request: HttpRequest) -> HttpResponse: ...
@@ -80,7 +80,7 @@ class SyncRuntime:
         self._mcp_event_loop: BlockingPortal | None = None
 
     @asynccontextmanager
-    async def limit_time(self, milliseconds: int | None, limited: str) -> AsyncGenerator[None]:
+    async def limit_time(self, milliseconds: int | None, name_in_error: str) -> AsyncGenerator[None]:
         if milliseconds is None:
             yield
             return
@@ -89,7 +89,7 @@ class SyncRuntime:
         try:
             yield
         except DeadlinePassed:
-            raise _create_timeout_error(milliseconds, limited) from None
+            raise _create_timeout_error(milliseconds, name_in_error) from None
 
     def _raise_if_deadline_passed(self) -> None:
         seconds_left = self._get_seconds_left()
@@ -194,14 +194,14 @@ class AsyncRuntime:
         self._http_client = http_client
 
     @asynccontextmanager
-    async def limit_time(self, milliseconds: int | None, limited: str) -> AsyncGenerator[None]:
+    async def limit_time(self, milliseconds: int | None, name_in_error: str) -> AsyncGenerator[None]:
         if milliseconds is None:
             yield
             return
         with anyio.move_on_after(milliseconds / 1000) as time_limit:
             yield
         if time_limit.cancelled_caught:
-            raise _create_timeout_error(milliseconds, limited)
+            raise _create_timeout_error(milliseconds, name_in_error)
 
     async def send_http_request(self, request: HttpRequest) -> HttpResponse:
         if self._http_client is not None:
@@ -248,8 +248,8 @@ class AsyncRuntime:
         return await function(*args, **kwargs)
 
 
-def _create_timeout_error(milliseconds: int, limited: str) -> TrypatchTimeoutError:
-    return TrypatchTimeoutError(f"{limited} timed out after {milliseconds} ms")
+def _create_timeout_error(milliseconds: int, name_in_error: str) -> TrypatchTimeoutError:
+    return TrypatchTimeoutError(f"{name_in_error} timed out after {milliseconds} ms")
 
 
 def run_without_event_loop[Returned](coroutine: Coroutine[object, None, Returned]) -> Returned:

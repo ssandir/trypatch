@@ -63,7 +63,7 @@ GROUPS = {
 # Only for trypatch itself, although other modules of the package use them.
 INTERNAL_MEMBERS = {
     "InvestigationLimiter": {"wait_at_most"},
-    "Tool": {"name", "description", "function", "is_async", "parameters_type", "timeout_ms", "parse"},
+    "Tool": {"name", "description", "function", "parameters_type", "timeout_ms", "parse"},
 }
 
 
@@ -107,8 +107,17 @@ class DocsBuilder:
 
     def _build_overview(self) -> str:
         readme = (PYTHON_FOLDER / "README.md").read_text()
+        guides_by_address = {self._get_guide_path(name).removesuffix(".md") + ".html": name for name in GUIDES}
+
+        def link_guide(found: re.Match[str]) -> str:
+            guide, anchor = guides_by_address.get(found[1]), found[2] or ""
+            if guide is None or not self._has_heading(guide, anchor):
+                self.problems.append(f"README.md links to {found[1]}{anchor}, which isn't in a guide")
+                return found[0]
+            return f"(./{self._get_guide_path(guide)}{anchor})"
+
         # PyPI needs whole addresses, while VitePress only checks relative ones.
-        return re.sub(rf"\({re.escape(WEBSITE_URL)}([^)#]+)\.html\)", r"(./\1.md)", readme)
+        return re.sub(rf"\({re.escape(WEBSITE_URL)}([^)#]+)(#[^)]+)?\)", link_guide, readme)
 
     def _get_guide_title(self, name: str) -> str:
         return self._guide_texts[name].splitlines()[0].removeprefix("# ")
@@ -117,14 +126,28 @@ class DocsBuilder:
         # As TypeDoc names them, so the website finds the same guide for the other language.
         return f"documents/{self._get_guide_title(name).replace(' ', '-')}.md"
 
+    def _has_heading(self, guide: str, anchor: str) -> bool:
+        headings = re.findall(r"^##+ (.+)$", self._guide_texts[guide], flags=re.MULTILINE)
+        # As VitePress writes them.
+        anchors = {"#" + re.sub(r"[\W_]+", "-", heading).strip("-").lower() for heading in headings}
+        return not anchor or anchor in anchors
+
     def _build_guide(self, name: str) -> str:
         file = f"docs/{name}.md"
 
         def link_guide(found: re.Match[str]) -> str:
-            if found[1] not in GUIDES:
-                self.problems.append(f"{file} links to {found[1]}.md, which doesn't exist")
+            guide, anchor = found[1], found[2] or ""
+            if guide not in GUIDES:
+                self.problems.append(f"{file} links to {guide}.md, which doesn't exist")
                 return found[0]
-            return f"(../{self._get_guide_path(found[1])}{found[2] or ''})"
+            if not self._has_heading(guide, anchor):
+                self.problems.append(f"{file} links to {guide}.md{anchor}, which has no such heading")
+            return f"(../{self._get_guide_path(guide)}{anchor})"
+
+        def check_own_heading(found: re.Match[str]) -> str:
+            if not self._has_heading(name, found[1]):
+                self.problems.append(f"{file} links to {found[1]}, but has no such heading")
+            return found[0]
 
         def link_reference(found: re.Match[str]) -> str:
             label, name, member = found.groups()
@@ -136,6 +159,7 @@ class DocsBuilder:
         text = re.sub(
             r"^<<< \.\./examples/(\S+)#(\S+)$", self._include_example, self._guide_texts[name], flags=re.MULTILINE
         )
+        text = re.sub(r"\]\((#[^)]+)\)", check_own_heading, text)
         text = re.sub(r"\(\./([\w-]+)\.md(#[^)]+)?\)", link_guide, text)
         return re.sub(r"\[([^\]]+)\]\[(\w+)(\.\w+)?\]", link_reference, text)
 

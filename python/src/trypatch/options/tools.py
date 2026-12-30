@@ -1,5 +1,4 @@
 import inspect
-import json
 import re
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
@@ -10,7 +9,7 @@ import pydantic
 
 from ..errors import TrypatchConfigError
 from .checks import check_timeout
-from .described_types import describe_parameters
+from .described_types import create_parameters_type_adapter, parse_ai_value
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -20,7 +19,6 @@ class Tool[**Params, Returned]:
     name: str
     description: str
     function: Callable[Params, Returned]
-    is_async: bool
     parameters_type: pydantic.TypeAdapter[dict[str, Any]]
     timeout_ms: int | None
 
@@ -28,7 +26,7 @@ class Tool[**Params, Returned]:
         return self.function(*args, **kwargs)
 
     def parse(self, tool_input: object) -> dict[str, Any]:
-        return self.parameters_type.validate_json(json.dumps(tool_input))
+        return parse_ai_value(tool_input, self.parameters_type)
 
 
 @overload
@@ -68,8 +66,7 @@ def tool(
             raise TrypatchConfigError(
                 f"Tool {tool_name} needs a docstring or a description, so the AI knows when to use it"
             )
-        is_async = inspect.iscoroutinefunction(function)
-        if timeout_ms is not None and not is_async:
+        if timeout_ms is not None and not inspect.iscoroutinefunction(function):
             raise TrypatchConfigError(
                 f"Tool {tool_name} has a timeout_ms, which only works for an async def function. "
                 "Limit the time inside the tool instead, such as with the timeout of its HTTP client"
@@ -78,9 +75,8 @@ def tool(
             name=tool_name,
             description=tool_description,
             function=function,
-            is_async=is_async,
             timeout_ms=check_timeout(timeout_ms, f"tool {tool_name}"),
-            parameters_type=describe_parameters(function, used_for=f"The parameters of tool {tool_name}"),
+            parameters_type=create_parameters_type_adapter(function, used_for=f"The parameters of tool {tool_name}"),
         )
 
     return create_tool if function is None else create_tool(function)
