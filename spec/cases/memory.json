@@ -1,0 +1,879 @@
+[
+    {
+        "name": "learns an outcome, confirms it, then reuses it without the provider",
+        "options": { "memory": { "confirmationsRequired": 2 } },
+        "calls": [
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 6 }, "outcome": { "type": "result", "source": "investigation" } }
+            },
+            {
+                "order": { "qty": 4 },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 8 }, "outcome": { "type": "result", "source": "memoryConfirmation" } }
+            },
+            {
+                "order": { "qty": 5 },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 10 }, "outcome": { "type": "result", "source": "memory" } }
+            }
+        ],
+        "providerReplies": [
+            {
+                "answer": {
+                    "outcome": { "type": "result", "result": { "price": 6 }, "explanation": "because" },
+                    "memory": {
+                        "matcher": "error.status == 429",
+                        "builder": { "steps": [], "outcomeExpression": "{'type': 'result', 'result': {'price': $ORDER.qty * 2.0}}" }
+                    }
+                }
+            },
+            { "answer": { "verdict": { "type": "confirm", "explanation": "same failure" } } }
+        ],
+        "expected": {
+            "providerRequests": 2,
+            "toolRuns": [],
+            "memory": {
+                "entries": [
+                    {
+                        "matcher": "error.status == 429",
+                        "builder": { "steps": [], "outcomeExpression": "{'type': 'result', 'result': {'price': $ORDER.qty * 2.0}}" },
+                        "confirmations": 2,
+                        "nonMatchingCalls": 0
+                    }
+                ],
+                "failedEntries": []
+            }
+        }
+    },
+    {
+        "name": "investigates a failure no entry matches",
+        "options": { "memory": { "confirmationsRequired": 1 } },
+        "calls": [
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 6 }, "outcome": { "type": "result", "source": "investigation" } }
+            },
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 404 },
+                "expected": { "returns": { "price": 0 }, "outcome": { "type": "result", "source": "investigation" } }
+            }
+        ],
+        "providerReplies": [
+            {
+                "answer": {
+                    "outcome": { "type": "result", "result": { "price": 6 }, "explanation": "because" },
+                    "memory": {
+                        "matcher": "error.status == 429",
+                        "builder": { "steps": [], "outcomeExpression": "{'type': 'result', 'result': {'price': $ORDER.qty * 2.0}}" }
+                    }
+                }
+            },
+            { "answer": { "outcome": { "type": "result", "result": { "price": 0 }, "explanation": "because" }, "memory": null } }
+        ],
+        "expected": {
+            "providerRequests": 2,
+            "toolRuns": [],
+            "memory": {
+                "entries": [
+                    {
+                        "matcher": "error.status == 429",
+                        "builder": { "steps": [], "outcomeExpression": "{'type': 'result', 'result': {'price': $ORDER.qty * 2.0}}" },
+                        "confirmations": 1,
+                        "nonMatchingCalls": 0
+                    }
+                ],
+                "failedEntries": []
+            }
+        }
+    },
+    {
+        "name": "remembers nothing when the model declines",
+        "options": { "memory": { "confirmationsRequired": 1 } },
+        "calls": [
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 6 }, "outcome": { "type": "result", "source": "investigation" } }
+            },
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 7 }, "outcome": { "type": "result", "source": "investigation" } }
+            }
+        ],
+        "providerReplies": [
+            { "answer": { "outcome": { "type": "result", "result": { "price": 6 }, "explanation": "because" }, "memory": null } },
+            { "answer": { "outcome": { "type": "result", "result": { "price": 7 }, "explanation": "because" }, "memory": null } }
+        ],
+        "expected": { "providerRequests": 2, "toolRuns": [], "memory": { "entries": [], "failedEntries": [] } }
+    },
+    {
+        "name": "asks again when the matcher doesn't accept the call",
+        "options": { "memory": { "confirmationsRequired": 1 } },
+        "calls": [
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 6 }, "outcome": { "type": "result", "source": "investigation" } }
+            },
+            {
+                "order": { "qty": 9 },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 18 }, "outcome": { "type": "result", "source": "memory" } }
+            }
+        ],
+        "providerReplies": [
+            {
+                "answer": {
+                    "outcome": { "type": "result", "result": { "price": 6 }, "explanation": "because" },
+                    "memory": {
+                        "matcher": "error.status == 500",
+                        "builder": { "steps": [], "outcomeExpression": "{'type': 'result', 'result': {'price': $ORDER.qty * 2.0}}" }
+                    }
+                }
+            },
+            {
+                "answer": {
+                    "outcome": { "type": "result", "result": { "price": 6 }, "explanation": "because" },
+                    "memory": {
+                        "matcher": "error.status == 429",
+                        "builder": { "steps": [], "outcomeExpression": "{'type': 'result', 'result': {'price': $ORDER.qty * 2.0}}" }
+                    }
+                }
+            }
+        ],
+        "expected": {
+            "providerRequests": 2,
+            "toolRuns": [],
+            "memory": {
+                "entries": [
+                    {
+                        "matcher": "error.status == 429",
+                        "builder": { "steps": [], "outcomeExpression": "{'type': 'result', 'result': {'price': $ORDER.qty * 2.0}}" },
+                        "confirmations": 1,
+                        "nonMatchingCalls": 0
+                    }
+                ],
+                "failedEntries": []
+            }
+        }
+    },
+    {
+        "name": "asks again when the matcher uses an unknown variable",
+        "options": { "memory": { "confirmationsRequired": 1 } },
+        "calls": [
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 6 }, "outcome": { "type": "result", "source": "investigation" } }
+            }
+        ],
+        "providerReplies": [
+            {
+                "answer": {
+                    "outcome": { "type": "result", "result": { "price": 6 }, "explanation": "because" },
+                    "memory": {
+                        "matcher": "oops == 1",
+                        "builder": { "steps": [], "outcomeExpression": "{'type': 'result', 'result': {'price': $ORDER.qty * 2.0}}" }
+                    }
+                }
+            },
+            {
+                "answer": {
+                    "outcome": { "type": "result", "result": { "price": 6 }, "explanation": "because" },
+                    "memory": {
+                        "matcher": "error.status == 429",
+                        "builder": { "steps": [], "outcomeExpression": "{'type': 'result', 'result': {'price': $ORDER.qty * 2.0}}" }
+                    }
+                }
+            }
+        ],
+        "expected": {
+            "providerRequests": 2,
+            "toolRuns": [],
+            "memory": {
+                "entries": [
+                    {
+                        "matcher": "error.status == 429",
+                        "builder": { "steps": [], "outcomeExpression": "{'type': 'result', 'result': {'price': $ORDER.qty * 2.0}}" },
+                        "confirmations": 1,
+                        "nonMatchingCalls": 0
+                    }
+                ],
+                "failedEntries": []
+            }
+        }
+    },
+    {
+        "name": "asks again when the builder gives another outcome",
+        "options": { "memory": { "confirmationsRequired": 1 } },
+        "calls": [
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 7 }, "outcome": { "type": "result", "source": "investigation" } }
+            }
+        ],
+        "providerReplies": [
+            {
+                "answer": {
+                    "outcome": { "type": "result", "result": { "price": 7 }, "explanation": "because" },
+                    "memory": {
+                        "matcher": "error.status == 429",
+                        "builder": { "steps": [], "outcomeExpression": "{'type': 'result', 'result': {'price': $ORDER.qty * 2.0}}" }
+                    }
+                }
+            },
+            { "answer": { "outcome": { "type": "result", "result": { "price": 7 }, "explanation": "because" }, "memory": null } }
+        ],
+        "expected": { "providerRequests": 2, "toolRuns": [], "memory": { "entries": [], "failedEntries": [] } }
+    },
+    {
+        "name": "returns the result without remembering it when the matcher never parses",
+        "options": { "memory": { "confirmationsRequired": 1 } },
+        "calls": [
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 6 }, "outcome": { "type": "result", "source": "investigation" } }
+            }
+        ],
+        "providerReplies": [
+            {
+                "answer": {
+                    "outcome": { "type": "result", "result": { "price": 6 }, "explanation": "because" },
+                    "memory": {
+                        "matcher": "error.status ==",
+                        "builder": { "steps": [], "outcomeExpression": "{'type': 'result', 'result': {'price': $ORDER.qty * 2.0}}" }
+                    }
+                }
+            },
+            {
+                "answer": {
+                    "outcome": { "type": "result", "result": { "price": 6 }, "explanation": "because" },
+                    "memory": {
+                        "matcher": "error.status ==",
+                        "builder": { "steps": [], "outcomeExpression": "{'type': 'result', 'result': {'price': $ORDER.qty * 2.0}}" }
+                    }
+                }
+            }
+        ],
+        "expected": { "providerRequests": 2, "toolRuns": [], "memory": { "entries": [], "failedEntries": [] } }
+    },
+    {
+        "name": "adjusts a matcher that accepts another failure, then learns that one too",
+        "options": { "memory": { "confirmationsRequired": 2 } },
+        "calls": [
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 6 }, "outcome": { "type": "result", "source": "investigation" } }
+            },
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 404 },
+                "expected": { "returns": { "price": 0 }, "outcome": { "type": "result", "source": "investigation" } }
+            },
+            {
+                "order": { "qty": 5 },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 10 }, "outcome": { "type": "result", "source": "memoryConfirmation" } }
+            },
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 404 },
+                "expected": { "returns": { "price": 0 }, "outcome": { "type": "result", "source": "memoryConfirmation" } }
+            }
+        ],
+        "providerReplies": [
+            {
+                "answer": {
+                    "outcome": { "type": "result", "result": { "price": 6 }, "explanation": "because" },
+                    "memory": {
+                        "matcher": "error.status >= 400",
+                        "builder": { "steps": [], "outcomeExpression": "{'type': 'result', 'result': {'price': $ORDER.qty * 2.0}}" }
+                    }
+                }
+            },
+            { "answer": { "verdict": { "type": "adjust", "explanation": "not quite", "matcher": "error.status == 429", "builder": null } } },
+            {
+                "answer": {
+                    "outcome": { "type": "result", "result": { "price": 0 }, "explanation": "because" },
+                    "memory": {
+                        "matcher": "error.status == 404",
+                        "builder": { "steps": [], "outcomeExpression": "{'type': 'result', 'result': {'price': 0.0}}" }
+                    }
+                }
+            },
+            { "answer": { "verdict": { "type": "confirm", "explanation": "same failure" } } },
+            { "answer": { "verdict": { "type": "confirm", "explanation": "same failure" } } }
+        ],
+        "expected": {
+            "providerRequests": 5,
+            "toolRuns": [],
+            "memory": {
+                "entries": [
+                    {
+                        "matcher": "error.status == 429",
+                        "builder": { "steps": [], "outcomeExpression": "{'type': 'result', 'result': {'price': $ORDER.qty * 2.0}}" },
+                        "confirmations": 2,
+                        "nonMatchingCalls": 1
+                    },
+                    {
+                        "matcher": "error.status == 404",
+                        "builder": { "steps": [], "outcomeExpression": "{'type': 'result', 'result': {'price': 0.0}}" },
+                        "confirmations": 2,
+                        "nonMatchingCalls": 0
+                    }
+                ],
+                "failedEntries": []
+            }
+        }
+    },
+    {
+        "name": "adjusts a builder that gives the wrong outcome",
+        "options": { "memory": { "confirmationsRequired": 2 } },
+        "calls": [
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 6 }, "outcome": { "type": "result", "source": "investigation" } }
+            },
+            {
+                "order": { "qty": 5, "vip": true },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 1 }, "outcome": { "type": "result", "source": "memoryConfirmation" } }
+            },
+            {
+                "order": { "qty": 2, "vip": true },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 1 }, "outcome": { "type": "result", "source": "memoryConfirmation" } }
+            }
+        ],
+        "providerReplies": [
+            {
+                "answer": {
+                    "outcome": { "type": "result", "result": { "price": 6 }, "explanation": "because" },
+                    "memory": {
+                        "matcher": "error.status == 429",
+                        "builder": { "steps": [], "outcomeExpression": "{'type': 'result', 'result': {'price': $ORDER.qty * 2.0}}" }
+                    }
+                }
+            },
+            {
+                "answer": {
+                    "verdict": {
+                        "type": "adjust",
+                        "explanation": "not quite",
+                        "matcher": null,
+                        "builder": { "steps": [], "outcomeExpression": "{'type': 'result', 'result': {'price': 'vip' in $ORDER ? 1.0 : $ORDER.qty * 2.0}}" }
+                    }
+                }
+            },
+            { "answer": { "verdict": { "type": "confirm", "explanation": "same failure" } } }
+        ],
+        "expected": {
+            "providerRequests": 3,
+            "toolRuns": [],
+            "memory": {
+                "entries": [
+                    {
+                        "matcher": "error.status == 429",
+                        "builder": { "steps": [], "outcomeExpression": "{'type': 'result', 'result': {'price': 'vip' in $ORDER ? 1.0 : $ORDER.qty * 2.0}}" },
+                        "confirmations": 2,
+                        "nonMatchingCalls": 0
+                    }
+                ],
+                "failedEntries": []
+            }
+        }
+    },
+    {
+        "name": "runs a builder's tool step when it reuses the entry",
+        "options": { "memory": { "confirmationsRequired": 1 } },
+        "calls": [
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 12 }, "outcome": { "type": "result", "source": "investigation" } }
+            },
+            {
+                "order": { "qty": 8 },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 32 }, "outcome": { "type": "result", "source": "memory" } }
+            }
+        ],
+        "providerReplies": [
+            {
+                "answer": {
+                    "outcome": { "type": "result", "result": { "price": 12 }, "explanation": "because" },
+                    "memory": {
+                        "matcher": "error.status == 429",
+                        "builder": {
+                            "steps": [
+                                { "type": "expression", "name": "sku", "expression": "'sku-' + string(int($ORDER.qty))" },
+                                { "type": "toolCall", "name": "found", "toolName": "look_up", "inputExpression": "{'product': steps.sku}" }
+                            ],
+                            "outcomeExpression": "{'type': 'result', 'result': {'price': double(steps.found.stock) * $ORDER.qty}}"
+                        }
+                    }
+                }
+            }
+        ],
+        "expected": {
+            "providerRequests": 1,
+            "toolRuns": [{ "tool": "look_up", "input": { "product": "sku-8" } }],
+            "memory": {
+                "entries": [
+                    {
+                        "matcher": "error.status == 429",
+                        "builder": {
+                            "steps": [
+                                { "type": "expression", "name": "sku", "expression": "'sku-' + string(int($ORDER.qty))" },
+                                { "type": "toolCall", "name": "found", "toolName": "look_up", "inputExpression": "{'product': steps.sku}" }
+                            ],
+                            "outcomeExpression": "{'type': 'result', 'result': {'price': double(steps.found.stock) * $ORDER.qty}}"
+                        },
+                        "confirmations": 1,
+                        "nonMatchingCalls": 0
+                    }
+                ],
+                "failedEntries": []
+            }
+        }
+    },
+    {
+        "name": "runs a built-in tool as a builder's step",
+        "options": { "memory": { "confirmationsRequired": 1 } },
+        "calls": [
+            {
+                "order": { "qty": 1, "code": "aGVsbG8=" },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 1, "note": "hello" }, "outcome": { "type": "result", "source": "investigation" } }
+            },
+            {
+                "order": { "qty": 1, "code": "Ynll" },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 1, "note": "bye" }, "outcome": { "type": "result", "source": "memory" } }
+            }
+        ],
+        "providerReplies": [
+            {
+                "answer": {
+                    "outcome": { "type": "result", "result": { "price": 1, "note": "hello" }, "explanation": "because" },
+                    "memory": {
+                        "matcher": "error.status == 429",
+                        "builder": {
+                            "steps": [
+                                {
+                                    "type": "toolCall",
+                                    "name": "text",
+                                    "toolName": "trypatch_builtin_decode",
+                                    "inputExpression": "{'encoding': 'base64', 'value': $ORDER.code}"
+                                }
+                            ],
+                            "outcomeExpression": "{'type': 'result', 'result': {'price': 1.0, 'note': steps.text}}"
+                        }
+                    }
+                }
+            }
+        ],
+        "expected": {
+            "providerRequests": 1,
+            "toolRuns": [],
+            "memory": {
+                "entries": [
+                    {
+                        "matcher": "error.status == 429",
+                        "builder": {
+                            "steps": [
+                                {
+                                    "type": "toolCall",
+                                    "name": "text",
+                                    "toolName": "trypatch_builtin_decode",
+                                    "inputExpression": "{'encoding': 'base64', 'value': $ORDER.code}"
+                                }
+                            ],
+                            "outcomeExpression": "{'type': 'result', 'result': {'price': 1.0, 'note': steps.text}}"
+                        },
+                        "confirmations": 1,
+                        "nonMatchingCalls": 0
+                    }
+                ],
+                "failedEntries": []
+            }
+        }
+    },
+    {
+        "name": "investigates again when a builder's tool step names an unknown tool",
+        "options": { "memory": { "confirmationsRequired": 1 } },
+        "calls": [
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 6 }, "outcome": { "type": "result", "source": "investigation" } }
+            },
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 5 }, "outcome": { "type": "result", "source": "investigation" } }
+            }
+        ],
+        "providerReplies": [
+            {
+                "answer": {
+                    "outcome": { "type": "result", "result": { "price": 6 }, "explanation": "because" },
+                    "memory": {
+                        "matcher": "error.status == 429",
+                        "builder": {
+                            "steps": [{ "type": "toolCall", "name": "found", "toolName": "nope", "inputExpression": "{}" }],
+                            "outcomeExpression": "{'type': 'result', 'result': {'price': 1.0}}"
+                        }
+                    }
+                }
+            },
+            { "answer": { "outcome": { "type": "result", "result": { "price": 5 }, "explanation": "because" }, "memory": null } }
+        ],
+        "expected": {
+            "providerRequests": 2,
+            "toolRuns": [],
+            "memory": {
+                "entries": [],
+                "failedEntries": [
+                    {
+                        "matcher": "error.status == 429",
+                        "builder": {
+                            "steps": [{ "type": "toolCall", "name": "found", "toolName": "nope", "inputExpression": "{}" }],
+                            "outcomeExpression": "{'type': 'result', 'result': {'price': 1.0}}"
+                        },
+                        "failure": "builderFailed"
+                    }
+                ]
+            }
+        }
+    },
+    {
+        "name": "investigates again when the builder fails for a later call",
+        "options": { "memory": { "confirmationsRequired": 1 } },
+        "calls": [
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 6 }, "outcome": { "type": "result", "source": "investigation" } }
+            },
+            {
+                "order": { "amount": 1 },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 9 }, "outcome": { "type": "result", "source": "investigation" } }
+            }
+        ],
+        "providerReplies": [
+            {
+                "answer": {
+                    "outcome": { "type": "result", "result": { "price": 6 }, "explanation": "because" },
+                    "memory": {
+                        "matcher": "error.status == 429",
+                        "builder": { "steps": [], "outcomeExpression": "{'type': 'result', 'result': {'price': $ORDER.qty * 2.0}}" }
+                    }
+                }
+            },
+            { "answer": { "outcome": { "type": "result", "result": { "price": 9 }, "explanation": "because" }, "memory": null } }
+        ],
+        "expected": {
+            "providerRequests": 2,
+            "toolRuns": [],
+            "memory": {
+                "entries": [],
+                "failedEntries": [
+                    {
+                        "matcher": "error.status == 429",
+                        "builder": { "steps": [], "outcomeExpression": "{'type': 'result', 'result': {'price': $ORDER.qty * 2.0}}" },
+                        "failure": "builderFailed"
+                    }
+                ]
+            }
+        }
+    },
+    {
+        "name": "investigates again when the built result doesn't fit the schema",
+        "options": { "memory": { "confirmationsRequired": 1 } },
+        "calls": [
+            {
+                "order": { "price": 3 },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 3 }, "outcome": { "type": "result", "source": "investigation" } }
+            },
+            {
+                "order": { "price": "unknown" },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 9 }, "outcome": { "type": "result", "source": "investigation" } }
+            }
+        ],
+        "providerReplies": [
+            {
+                "answer": {
+                    "outcome": { "type": "result", "result": { "price": 3 }, "explanation": "because" },
+                    "memory": {
+                        "matcher": "error.status == 429",
+                        "builder": { "steps": [], "outcomeExpression": "{'type': 'result', 'result': {'price': $ORDER.price}}" }
+                    }
+                }
+            },
+            { "answer": { "outcome": { "type": "result", "result": { "price": 9 }, "explanation": "because" }, "memory": null } }
+        ],
+        "expected": {
+            "providerRequests": 2,
+            "toolRuns": [],
+            "memory": {
+                "entries": [],
+                "failedEntries": [
+                    {
+                        "matcher": "error.status == 429",
+                        "builder": { "steps": [], "outcomeExpression": "{'type': 'result', 'result': {'price': $ORDER.price}}" },
+                        "failure": "builderFailed"
+                    }
+                ]
+            }
+        }
+    },
+    {
+        "name": "stops reusing an entry whose result tool fails",
+        "options": { "memory": { "confirmationsRequired": 1 } },
+        "toolResults": { "list_price": [{ "returns": { "price": 20 } }, { "throws": "price service down" }] },
+        "calls": [
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 20 }, "outcome": { "type": "result", "source": "investigation" } }
+            },
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": {
+                    "throws": "originalError",
+                    "outcome": { "type": "error", "source": "memory", "error": { "name": "ToolFailure", "message": "price service down" } }
+                }
+            },
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 9 }, "outcome": { "type": "result", "source": "investigation" } }
+            }
+        ],
+        "providerReplies": [
+            {
+                "answer": {
+                    "outcome": { "type": "resultTool", "toolName": "list_price", "input": { "qty": 3 }, "explanation": "because" },
+                    "memory": {
+                        "matcher": "error.status == 429",
+                        "builder": { "steps": [], "outcomeExpression": "{'type': 'resultTool', 'toolName': 'list_price', 'input': {'qty': $ORDER.qty}}" }
+                    }
+                }
+            },
+            { "answer": { "outcome": { "type": "result", "result": { "price": 9 }, "explanation": "because" }, "memory": null } }
+        ],
+        "expected": {
+            "providerRequests": 2,
+            "toolRuns": [{ "tool": "list_price", "input": { "qty": 3 } }, { "tool": "list_price", "input": { "qty": 3 } }],
+            "memory": {
+                "entries": [],
+                "failedEntries": [
+                    {
+                        "matcher": "error.status == 429",
+                        "builder": { "steps": [], "outcomeExpression": "{'type': 'resultTool', 'toolName': 'list_price', 'input': {'qty': $ORDER.qty}}" },
+                        "failure": "resultToolFailed"
+                    }
+                ]
+            }
+        }
+    },
+    {
+        "name": "doesn't reuse an entry whose result tool failed for the call that taught it",
+        "options": { "memory": { "confirmationsRequired": 1 } },
+        "toolResults": { "list_price": [{ "throws": "price service down" }] },
+        "calls": [
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": {
+                    "throws": "originalError",
+                    "outcome": { "type": "error", "source": "investigation", "error": { "name": "ToolFailure", "message": "price service down" } }
+                }
+            },
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 9 }, "outcome": { "type": "result", "source": "investigation" } }
+            }
+        ],
+        "providerReplies": [
+            {
+                "answer": {
+                    "outcome": { "type": "resultTool", "toolName": "list_price", "input": { "qty": 3 }, "explanation": "because" },
+                    "memory": {
+                        "matcher": "error.status == 429",
+                        "builder": { "steps": [], "outcomeExpression": "{'type': 'resultTool', 'toolName': 'list_price', 'input': {'qty': $ORDER.qty}}" }
+                    }
+                }
+            },
+            { "answer": { "outcome": { "type": "result", "result": { "price": 9 }, "explanation": "because" }, "memory": null } }
+        ],
+        "expected": {
+            "providerRequests": 2,
+            "toolRuns": [{ "tool": "list_price", "input": { "qty": 3 } }],
+            "memory": {
+                "entries": [],
+                "failedEntries": [
+                    {
+                        "matcher": "error.status == 429",
+                        "builder": { "steps": [], "outcomeExpression": "{'type': 'resultTool', 'toolName': 'list_price', 'input': {'qty': $ORDER.qty}}" },
+                        "failure": "resultToolFailed"
+                    }
+                ]
+            }
+        }
+    },
+    {
+        "name": "reuses a custom error",
+        "options": { "memory": { "confirmationsRequired": 1 } },
+        "calls": [
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": {
+                    "throws": { "name": "OutOfStock", "parameter": { "sku": "3" } },
+                    "outcome": { "type": "error", "source": "investigation", "error": { "name": "OutOfStock", "parameter": { "sku": "3" } } }
+                }
+            },
+            {
+                "order": { "qty": 7 },
+                "error": { "status": 429 },
+                "expected": {
+                    "throws": { "name": "OutOfStock", "parameter": { "sku": "7" } },
+                    "outcome": { "type": "error", "source": "memory", "error": { "name": "OutOfStock", "parameter": { "sku": "7" } } }
+                }
+            }
+        ],
+        "providerReplies": [
+            {
+                "answer": {
+                    "outcome": { "type": "error", "error": "OutOfStock", "errorSchema": { "sku": "3" }, "explanation": "because" },
+                    "memory": {
+                        "matcher": "error.status == 429",
+                        "builder": {
+                            "steps": [],
+                            "outcomeExpression": "{'type': 'error', 'error': 'OutOfStock', 'errorSchema': {'sku': string(int($ORDER.qty))}}"
+                        }
+                    }
+                }
+            }
+        ],
+        "expected": {
+            "providerRequests": 1,
+            "toolRuns": [],
+            "memory": {
+                "entries": [
+                    {
+                        "matcher": "error.status == 429",
+                        "builder": {
+                            "steps": [],
+                            "outcomeExpression": "{'type': 'error', 'error': 'OutOfStock', 'errorSchema': {'sku': string(int($ORDER.qty))}}"
+                        },
+                        "confirmations": 1,
+                        "nonMatchingCalls": 0
+                    }
+                ],
+                "failedEntries": []
+            }
+        }
+    },
+    {
+        "name": "reads JSON text in the error with parseJson",
+        "options": { "memory": { "confirmationsRequired": 1 } },
+        "calls": [
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429, "body": "{\"wait\": 2}" },
+                "expected": { "returns": { "price": 2 }, "outcome": { "type": "result", "source": "investigation" } }
+            },
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429, "body": "{\"wait\": 5}" },
+                "expected": { "returns": { "price": 5 }, "outcome": { "type": "result", "source": "memory" } }
+            }
+        ],
+        "providerReplies": [
+            {
+                "answer": {
+                    "outcome": { "type": "result", "result": { "price": 2 }, "explanation": "because" },
+                    "memory": {
+                        "matcher": "error.status == 429 && error.body.matches('wait')",
+                        "builder": { "steps": [], "outcomeExpression": "{'type': 'result', 'result': {'price': parseJson(error.body).wait}}" }
+                    }
+                }
+            }
+        ],
+        "expected": {
+            "providerRequests": 1,
+            "toolRuns": [],
+            "memory": {
+                "entries": [
+                    {
+                        "matcher": "error.status == 429 && error.body.matches('wait')",
+                        "builder": { "steps": [], "outcomeExpression": "{'type': 'result', 'result': {'price': parseJson(error.body).wait}}" },
+                        "confirmations": 1,
+                        "nonMatchingCalls": 0
+                    }
+                ],
+                "failedEntries": []
+            }
+        }
+    },
+    {
+        "name": "restores redacted values in what it remembers",
+        "options": { "memory": { "confirmationsRequired": 1 } },
+        "calls": [
+            {
+                "order": { "qty": 1, "email": "joe@example.com" },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 2 }, "outcome": { "type": "result", "source": "investigation" } }
+            },
+            {
+                "order": { "qty": 2, "email": "joe@example.com" },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 4 }, "outcome": { "type": "result", "source": "memory" } }
+            }
+        ],
+        "providerReplies": [
+            {
+                "answer": {
+                    "outcome": { "type": "result", "result": { "price": 2 }, "explanation": "because" },
+                    "memory": {
+                        "matcher": "$ORDER.email == '$EMAIL_PLACEHOLDER'",
+                        "builder": { "steps": [], "outcomeExpression": "{'type': 'result', 'result': {'price': $ORDER.qty * 2.0}}" }
+                    }
+                }
+            }
+        ],
+        "expected": {
+            "providerRequests": 1,
+            "toolRuns": [],
+            "neverSentToProvider": ["joe@example.com"],
+            "memory": {
+                "entries": [
+                    {
+                        "matcher": "$ORDER.email == 'joe@example.com'",
+                        "builder": { "steps": [], "outcomeExpression": "{'type': 'result', 'result': {'price': $ORDER.qty * 2.0}}" },
+                        "confirmations": 1,
+                        "nonMatchingCalls": 0
+                    }
+                ],
+                "failedEntries": []
+            }
+        }
+    }
+]

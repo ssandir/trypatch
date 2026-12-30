@@ -1,0 +1,116 @@
+{
+    "name": "@ssandir/trypatch",
+    "version": "0.8.0",
+    "description": "Production error investigation and automatic resolution with AI-powered diagnostics",
+    "keywords": [
+        "decorator",
+        "error-handling",
+        "error-recovery",
+        "self-healing",
+        "resilience",
+        "fallback",
+        "ai",
+        "llm",
+        "ai-sdk",
+        "openai",
+        "claude",
+        "mcp",
+        "redaction",
+        "typescript"
+    ],
+    "license": "Apache-2.0",
+    "author": {
+        "name": "Sandi Režonja",
+        "email": "sandi@trypatch.dev"
+    },
+    "homepage": "https://trypatch.dev",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/ssandir/trypatch.git",
+        "directory": "js"
+    },
+    "bugs": {
+        "url": "https://github.com/ssandir/trypatch/issues"
+    },
+    "type": "module",
+    "sideEffects": false,
+    "engines": {
+        "node": ">=22.12"
+    },
+    "main": "./dist/index.cjs",
+    "module": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+        ".": {
+            "import": {
+                "types": "./dist/index.d.ts",
+                "default": "./dist/index.js"
+            },
+            "require": {
+                "types": "./dist/index.d.cts",
+                "default": "./dist/index.cjs"
+            }
+        }
+    },
+    "files": [
+        "dist"
+    ],
+    "publishConfig": {
+        "access": "public"
+    },
+    "scripts": {
+        "build": "vite build",
+        "build:dev": "vite build --watch",
+        "test": "jest --passWithNoTests",
+        "test:dev": "jest --watch",
+        "lint": "eslint --max-warnings 0",
+        "lint:fix": "eslint --max-warnings 0 --fix --no-warn-ignored",
+        "lint:inspect": "eslint --inspect-config",
+        "type-check": "tsc --project tsconfig.json --pretty --noEmit && tsc --project examples/tsconfig.json --pretty --noEmit",
+        "prepare": "cd .. && husky",
+        "e2e:setup": "npm run build && npm --prefix e2e run setup",
+        "docs:check": "typedoc --emit none",
+        "docs:md": "typedoc"
+    },
+    "dependencies": {
+        "@ai-sdk/anthropic": "^4.0.70",
+        "@ai-sdk/mcp": "^2.0.64",
+        "@ai-sdk/openai": "^4.0.83",
+        "@ai-sdk/openai-compatible": "^3.0.61",
+        "@marcbachmann/cel-js": "^8.0.0",
+        "ai": "^7.0.124",
+        "ajv": "^8.17.1",
+        "ajv-formats": "^3.0.1",
+        "devalue": "^6.0.4",
+        "flare-redact": "^1.6.1",
+        "json-schema-to-ts": "^3.1.1",
+        "p-queue": "^10.0.0"
+    },
+    "peerDependencies": {
+        "zod": "^3.25.76 || ^4.1.8"
+    },
+    "devDependencies": {
+        "@eslint/js": "^9.36.0",
+        "@microsoft/api-extractor": "^7.59.3",
+        "@swc/core": "^1.13.3",
+        "@swc/jest": "^0.2.39",
+        "@types/jest": "^30.0.0",
+        "@types/node": "^26.5.1",
+        "eslint": "^9.36.0",
+        "eslint-plugin-jest": "^29.0.1",
+        "globals": "^17.0.0",
+        "husky": "^9.1.7",
+        "jest": "^30.2.0",
+        "jest-config": "^30.2.0",
+        "jiti": "^2.7.0",
+        "lint-staged": "^17.6.0",
+        "typedoc": "0.28.20",
+        "typedoc-plugin-markdown": "4.14.0",
+        "typedoc-vitepress-theme": "1.1.4",
+        "typescript": "^5.9.3",
+        "typescript-eslint": "^8.56.0",
+        "vite": "^8.3.0",
+        "vite-plugin-dts": "^5.1.0",
+        "zod": "^4.4.3"
+    }
+}

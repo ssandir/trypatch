@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    working-directory: js
+
 concurrency:
   # Push runs have no pull request number, so they group by branch.
   group: ci-${{ github.event.pull_request.number || github.ref }}
@@ -30,8 +34,9 @@ jobs:
         with:
           node-version: 24
           cache: npm
+          cache-dependency-path: js/package-lock.json
       - run: npm ci
-      # Builds too. Root lint type-checks e2e/ against the packed tarball installed there.
+      # Builds too. Lint type-checks e2e/ against the packed tarball installed there.
       - run: npm run e2e:setup
       - run: npm run lint
       - run: npm run docs:check
@@ -39,6 +44,58 @@ jobs:
       # Lint and type-check only see the source; these check the tarball consumers install.
       - run: npx --yes publint@0.3.25 --strict
       - run: npx --yes @arethetypeswrong/cli@0.18.5 --pack .
+
+  core:
+    name: Core
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Installs the version in rust-toolchain.toml.
+      - run: rustup toolchain install
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+        env:
+          # The tests with broken input otherwise search for only a tenth of a second each.
+          ARBTEST_BUDGET_MS: 30000
+
+  python:
+    name: Python
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: python
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Installs the version in rust-toolchain.toml.
+      - run: rustup toolchain install
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.14.0
+      # Compiles the core too.
+      - run: uv sync --locked
+      - run: uv run ruff format --check
+      - run: uv run ruff check
+      - run: uv run mypy
+      # mypy trusts _core.pyi, so this compares it with the compiled core.
+      - run: uv run stubtest trypatch._core
+      - run: uv run python scripts/build_docs.py --check
+      - run: cargo fmt --package trypatch-python-binding --check
+      - run: uv run cargo clippy --locked --package trypatch-python-binding -- -D warnings
+      # The oldest supported Python, from .python-version, and the newest one with the same build.
+      - run: uv run pytest
+      - run: uv run --locked --isolated --python 3.15 pytest
 
   test:
     name: Test (Node ${{ matrix.node }}${{ matrix.zod && format(', zod {0}', matrix.zod) || '' }})
@@ -63,6 +120,7 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: npm
+          cache-dependency-path: js/package-lock.json
       - run: npm ci
       - if: ${{ matrix.zod }}
         run: npm install --no-save zod@${{ matrix.zod }}

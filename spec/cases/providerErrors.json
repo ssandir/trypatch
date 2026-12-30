@@ -1,0 +1,33 @@
+[
+    {
+        "name": "gives up at once when the provider rejects the request",
+        "calls": [{ "order": { "qty": 3 }, "error": { "status": 429 }, "expected": { "throws": "originalError", "outcome": null } }],
+        "providerReplies": [{ "httpError": { "status": 400, "headers": {}, "body": "bad request" } }],
+        "expected": { "providerRequests": 1, "toolRuns": [] }
+    },
+    {
+        "name": "retries when the provider is overloaded",
+        "calls": [
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 1 }, "outcome": { "type": "result", "source": "investigation" } }
+            }
+        ],
+        "providerReplies": [
+            { "httpError": { "status": 529, "headers": { "retry-after": "0" }, "body": "overloaded" } },
+            { "answer": { "outcome": { "type": "result", "result": { "price": 1 }, "explanation": "because" } } }
+        ],
+        "expected": { "providerRequests": 2, "toolRuns": [] }
+    },
+    {
+        "name": "gives up after two retries",
+        "calls": [{ "order": { "qty": 3 }, "error": { "status": 429 }, "expected": { "throws": "originalError", "outcome": null } }],
+        "providerReplies": [
+            { "httpError": { "status": 500, "headers": { "retry-after": "0" }, "body": "down" } },
+            { "httpError": { "status": 500, "headers": { "retry-after": "0" }, "body": "down" } },
+            { "httpError": { "status": 500, "headers": { "retry-after": "0" }, "body": "down" } }
+        ],
+        "expected": { "providerRequests": 3, "toolRuns": [] }
+    }
+]

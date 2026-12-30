@@ -1,0 +1,33 @@
+{
+    "resultSchema": {
+        "type": "object",
+        "properties": { "price": { "type": "number" }, "note": { "type": "string" } },
+        "required": ["price"],
+        "additionalProperties": false
+    },
+    "investigationTools": [
+        {
+            "name": "look_up",
+            "description": "Looks up a product.",
+            "parameters": { "type": "object", "properties": { "product": { "type": "string" } }, "required": ["product"], "additionalProperties": false },
+            "results": [{ "returns": { "stock": 4 } }]
+        }
+    ],
+    "resultTools": [
+        {
+            "name": "list_price",
+            "description": "Returns the list price.",
+            "parameters": { "type": "object", "properties": { "qty": { "type": "number" } }, "required": ["qty"], "additionalProperties": false },
+            "results": [{ "returns": { "price": 20 } }]
+        }
+    ],
+    "customErrors": [
+        {
+            "name": "OutOfStock",
+            "description": "The product is out of stock.",
+            "errorParameterSchema": { "type": "object", "properties": { "sku": { "type": "string" } }, "required": ["sku"], "additionalProperties": false },
+            "propagate": true
+        },
+        { "name": "NotForSale", "description": "The product can't be sold.", "propagate": false }
+    ]
+}

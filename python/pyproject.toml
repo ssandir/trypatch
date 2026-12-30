@@ -1,0 +1,93 @@
+[project]
+name = "trypatch"
+version = "0.7.0"
+description = "Recovers failed function calls at runtime"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "THIRD_PARTY_LICENSES.txt"]
+requires-python = ">=3.12"
+dependencies = [
+    "aiologic>=0.17",
+    "anyio>=4.15",
+    "httpx2>=2.18",
+    "mcp>=2.4",
+    "pydantic>=2.12",
+]
+
+[project.urls]
+Homepage = "https://trypatch.dev"
+Documentation = "https://trypatch.dev/docs/python/"
+Repository = "https://github.com/ssandir/trypatch"
+Changelog = "https://github.com/ssandir/trypatch/releases"
+
+[dependency-groups]
+test = [
+    "httpx>=0.29.0",
+    "psutil>=7.2",
+    "pytest>=9.2",
+    "requests>=2.34.2",
+    "trio>=0.35",
+]
+dev = [
+    { include-group = "test" },
+    "griffelib>=2.5.0",
+    "mypy>=2.5",
+    "python-dotenv>=1.2",
+    "ruff>=0.17.8",
+    "types-psutil>=7.2",
+]
+
+[build-system]
+requires = ["maturin>=1.17,<2"]
+build-backend = "maturin"
+
+[tool.maturin]
+manifest-path = "binding/Cargo.toml"
+module-name = "trypatch._core"
+python-source = "src"
+editable-profile = "dev"
+
+[tool.cibuildwheel]
+# 3.12 builds the package, and the newest version only tests the same one.
+build = ["cp312-*", "cp315-*"]
+# The default also builds for 32-bit Windows.
+archs = ["auto64"]
+build-frontend = "build[uv]"
+before-all = "rustup toolchain install"
+test-groups = ["test"]
+test-command = "python -m pytest {package}/tests"
+
+[tool.cibuildwheel.linux]
+# These builds run in containers, which don't have Rust.
+before-all = "curl -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none && rustup toolchain install"
+environment = { PATH = "$HOME/.cargo/bin:$PATH" }
+
+[tool.uv]
+# `uv run` compiles the core again when one of these changed.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "binding/Cargo.toml" },
+    { file = "binding/src/**/*.rs" },
+    { file = "../Cargo.lock" },
+    { file = "../Cargo.toml" },
+    { file = "../core/Cargo.toml" },
+    { file = "../core/src/**/*.rs" },
+]
+
+[tool.mypy]
+strict = true
+files = ["src", "tests", "e2e", "examples", "scripts"]
+
+[tool.pytest]
+strict = true
+testpaths = ["tests"]
+pythonpath = ["tests", "examples"]
+addopts = ["--import-mode=importlib"]
+filterwarnings = ["error"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint.per-file-ignores]
+# Their first imports are left out of the docs, so they have to stay apart from the others.
+"examples/*" = ["I001"]

@@ -1,0 +1,77 @@
+import json
+from typing import Any
+
+import pydantic
+
+from ..errors import (
+    TrypatchCannotDetermineError,
+    TrypatchNoApplicableOutcomeError,
+    TrypatchUncertainResultError,
+)
+from ..failed_call.error_text import summarize_error
+from ..options.ai_investigation import AiInvestigation
+from ..options.custom_errors import CustomErrorFactory
+from ..options.resolved_outcome import OutcomeSource, ResolvedOutcome
+from .runtimes import Runtime
+from .tool_runner import run_tool
+
+FALLBACK_ERRORS: dict[str, type[Exception]] = {
+    "cannotDetermine": TrypatchCannotDetermineError,
+    "uncertain": TrypatchUncertainResultError,
+    "noApplicableOutcome": TrypatchNoApplicableOutcomeError,
+}
+
+
+class OutcomeApplier:
+    def __init__(
+        self,
+        options: AiInvestigation,
+        result_type: pydantic.TypeAdapter[Any] | None,
+        custom_errors: list[CustomErrorFactory],
+        propagating_errors: tuple[type[Exception], ...],
+    ) -> None:
+        self._result_type = result_type
+        self._result_tools = {tool.name: tool for tool in options.result_tools}
+        self._custom_errors = {custom_error.name: custom_error for custom_error in custom_errors}
+        self._propagating_errors = propagating_errors
+
+    def find_problem(self, outcome: dict[str, Any]) -> str | None:
+        """Checks what the outcome contains, but doesn't run its result tool."""
+        try:
+            match outcome["type"]:
+                case "result":
+                    self._parse_result(outcome["result"])
+                case "resultTool":
+                    self._result_tools[outcome["toolName"]].parse(outcome["input"])
+                case "error":
+                    self._custom_errors[outcome["error"]].parse(outcome["errorSchema"])
+        except Exception as error:  # noqa: BLE001 - the consumer's types can have their own validators.
+            return summarize_error(error)
+        return None
+
+    async def apply(self, outcome: dict[str, Any], source: OutcomeSource, runtime: Runtime) -> ResolvedOutcome:
+        explanation = outcome["explanation"]
+        try:
+            result = await self._get_result_or_raise(outcome, runtime)
+            return ResolvedOutcome(explanation=explanation, source=source, result=result)
+        except Exception as error:  # noqa: BLE001 - a result tool can raise anything.
+            propagates = isinstance(error, self._propagating_errors)
+            return ResolvedOutcome(explanation=explanation, source=source, error=error, propagates=propagates)
+
+    async def _get_result_or_raise(self, outcome: dict[str, Any], runtime: Runtime) -> object:
+        match outcome["type"]:
+            case "result":
+                return self._parse_result(outcome["result"])
+            case "resultTool":
+                result_tool = self._result_tools[outcome["toolName"]]
+                return await run_tool(runtime, result_tool, outcome["input"])
+            case "error":
+                raise self._custom_errors[outcome["error"]].create(outcome["errorSchema"])
+            case fallback:
+                raise FALLBACK_ERRORS[fallback](outcome["reason"])
+
+    def _parse_result(self, result: object) -> object:
+        if self._result_type is None:
+            raise RuntimeError("The core returned a result for a function that returns nothing")
+        # As JSON, because Pydantic then also reads types JSON doesn't have, such as a date or a tuple.
+        return self._result_type.validate_json(json.dumps(result))

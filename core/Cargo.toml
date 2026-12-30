@@ -1,0 +1,28 @@
+[package]
+name = "trypatch-core"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+cel = { version = "0.16.1", default-features = false, features = ["chrono", "json", "regex"] }
+chrono = { version = "0.4.46", default-features = false, features = ["alloc", "serde"] }
+data-encoding = "2.11.1"
+# Pinned exactly because a new version can change what counts as a secret.
+flare-redact = "=1.18.0"
+http = "1.6.0"
+regex = "1.13.2"
+# Pinned exactly because its minor versions change the API.
+rig-core = { version = "=0.47.2", default-features = false }
+serde = { version = "1.0.230", features = ["derive"] }
+# float_roundtrip: reading a number can change its last digit without it, which no test here notices, because jsonschema
+# turns it on for them. preserve_order: Claude writes properties in the order the schema lists them.
+serde_json = { version = "1.0.157", features = ["float_roundtrip", "preserve_order"] }
+unbinder = "0.2.0"
+
+[dev-dependencies]
+arbtest = "0.3.2"
+jsonschema = { version = "0.67.0", default-features = false }
+
+[lints]
+workspace = true

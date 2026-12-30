@@ -1,0 +1,66 @@
+[
+    {
+        "name": "hides an email from the provider and restores it in tool input and the result",
+        "calls": [
+            {
+                "order": { "qty": 1, "email": "joe@example.com" },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 1, "note": "joe@example.com" }, "outcome": { "type": "result", "source": "investigation" } }
+            }
+        ],
+        "providerReplies": [
+            { "toolCalls": [{ "name": "look_up", "input": { "product": "$EMAIL_PLACEHOLDER" } }] },
+            { "answer": { "outcome": { "type": "result", "result": { "price": 1, "note": "$EMAIL_PLACEHOLDER" }, "explanation": "because" } } }
+        ],
+        "expected": {
+            "providerRequests": 2,
+            "toolRuns": [{ "tool": "look_up", "input": { "product": "joe@example.com" } }],
+            "neverSentToProvider": ["joe@example.com"]
+        }
+    },
+    {
+        "name": "hides configured terms",
+        "options": { "redactConfig": { "terms": ["Project Falcon"] } },
+        "calls": [
+            {
+                "order": { "qty": 1, "customer": "Project Falcon" },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 1 }, "outcome": { "type": "result", "source": "investigation" } }
+            }
+        ],
+        "providerReplies": [{ "answer": { "outcome": { "type": "result", "result": { "price": 1 }, "explanation": "because" } } }],
+        "expected": { "providerRequests": 1, "toolRuns": [], "neverSentToProvider": ["Falcon"] }
+    },
+    {
+        "name": "hides an email in a tool's result",
+        "toolResults": { "look_up": [{ "returns": { "owner": "joe@example.com" } }] },
+        "calls": [
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 1, "note": "joe@example.com" }, "outcome": { "type": "result", "source": "investigation" } }
+            }
+        ],
+        "providerReplies": [
+            { "toolCalls": [{ "name": "look_up", "input": { "product": "a" } }] },
+            { "answer": { "outcome": { "type": "result", "result": { "price": 1, "note": "$EMAIL_PLACEHOLDER" }, "explanation": "because" } } }
+        ],
+        "expected": { "providerRequests": 2, "toolRuns": [{ "tool": "look_up", "input": { "product": "a" } }], "neverSentToProvider": ["joe@example.com"] }
+    },
+    {
+        "name": "hides an email in a tool's error",
+        "toolResults": { "look_up": [{ "throws": "No access for joe@example.com" }] },
+        "calls": [
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 1, "note": "joe@example.com" }, "outcome": { "type": "result", "source": "investigation" } }
+            }
+        ],
+        "providerReplies": [
+            { "toolCalls": [{ "name": "look_up", "input": { "product": "a" } }] },
+            { "answer": { "outcome": { "type": "result", "result": { "price": 1, "note": "$EMAIL_PLACEHOLDER" }, "explanation": "because" } } }
+        ],
+        "expected": { "providerRequests": 2, "toolRuns": [{ "tool": "look_up", "input": { "product": "a" } }], "neverSentToProvider": ["joe@example.com"] }
+    }
+]

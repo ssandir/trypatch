@@ -1,0 +1,27 @@
+[project]
+name = "trypatch-e2e"
+version = "0.0.0"
+requires-python = ">=3.12"
+dependencies = [
+    "httpx2",
+    "pydantic",
+    "pytest>=9.2",
+    "python-dotenv>=1.2",
+    "trypatch",
+]
+
+[tool.uv]
+package = false
+# Otherwise uv keeps the package it built before, because the version stays the same.
+reinstall-package = ["trypatch"]
+
+[tool.uv.sources]
+# Builds the package and installs it, as pip does for a consumer.
+trypatch = { path = "..", editable = false }
+
+[tool.pytest]
+strict = true
+testpaths = ["."]
+pythonpath = ["."]
+# -s: shows what the tests print, such as the prompt and the explanation.
+addopts = ["--import-mode=importlib", "-s"]

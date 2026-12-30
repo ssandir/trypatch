@@ -1,0 +1,88 @@
+[
+    {
+        "name": "runs a tool and continues with its result",
+        "calls": [
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 1 }, "outcome": { "type": "result", "source": "investigation" } }
+            }
+        ],
+        "providerReplies": [
+            { "toolCalls": [{ "name": "look_up", "input": { "product": "a" } }] },
+            { "answer": { "outcome": { "type": "result", "result": { "price": 1 }, "explanation": "because" } } }
+        ],
+        "expected": { "providerRequests": 2, "toolRuns": [{ "tool": "look_up", "input": { "product": "a" } }] }
+    },
+    {
+        "name": "runs every tool the model calls at once",
+        "calls": [
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 1 }, "outcome": { "type": "result", "source": "investigation" } }
+            }
+        ],
+        "providerReplies": [
+            { "toolCalls": [{ "name": "look_up", "input": { "product": "a" } }, { "name": "look_up", "input": { "product": "b" } }] },
+            { "answer": { "outcome": { "type": "result", "result": { "price": 1 }, "explanation": "because" } } }
+        ],
+        "expected": {
+            "providerRequests": 2,
+            "toolRuns": [{ "tool": "look_up", "input": { "product": "a" } }, { "tool": "look_up", "input": { "product": "b" } }]
+        }
+    },
+    {
+        "name": "continues after a tool fails",
+        "toolResults": { "look_up": [{ "throws": "catalog down" }] },
+        "calls": [
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 1 }, "outcome": { "type": "result", "source": "investigation" } }
+            }
+        ],
+        "providerReplies": [
+            { "toolCalls": [{ "name": "look_up", "input": { "product": "a" } }] },
+            { "answer": { "outcome": { "type": "result", "result": { "price": 1 }, "explanation": "because" } } }
+        ],
+        "expected": { "providerRequests": 2, "toolRuns": [{ "tool": "look_up", "input": { "product": "a" } }] }
+    },
+    {
+        "name": "continues without running a tool whose input doesn't fit",
+        "calls": [
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 1 }, "outcome": { "type": "result", "source": "investigation" } }
+            }
+        ],
+        "providerReplies": [
+            { "toolCalls": [{ "name": "look_up", "input": { "product": 5 } }] },
+            { "answer": { "outcome": { "type": "result", "result": { "price": 1 }, "explanation": "because" } } }
+        ],
+        "expected": { "providerRequests": 2, "toolRuns": [] }
+    },
+    {
+        "name": "continues after the model calls a tool that doesn't exist",
+        "calls": [
+            {
+                "order": { "qty": 3 },
+                "error": { "status": 429 },
+                "expected": { "returns": { "price": 1 }, "outcome": { "type": "result", "source": "investigation" } }
+            }
+        ],
+        "providerReplies": [
+            { "toolCalls": [{ "name": "nope", "input": {} }] },
+            { "answer": { "outcome": { "type": "result", "result": { "price": 1 }, "explanation": "because" } } }
+        ],
+        "expected": { "providerRequests": 2, "toolRuns": [] }
+    },
+    {
+        "name": "stops after maxToolIterations tool rounds",
+        "options": { "investigationProvider": { "maxToolIterations": 1 } },
+        "calls": [{ "order": { "qty": 3 }, "error": { "status": 429 }, "expected": { "throws": "originalError", "outcome": null } }],
+        "providerReplies": [{ "toolCalls": [{ "name": "look_up", "input": { "product": "a" } }] }, { "toolCalls": [{ "name": "look_up", "input": { "product": "b" } }] }],
+        "expected": { "providerRequests": 2, "toolRuns": [{ "tool": "look_up", "input": { "product": "a" } }] }
+    }
+]

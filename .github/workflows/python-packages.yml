@@ -1,0 +1,87 @@
+name: Python packages
+
+on:
+  # Takes too long for every pull request, so only when the way they're built changed.
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - .github/workflows/python-packages.yml
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - python/binding/**
+      - python/pyproject.toml
+  # From prepare-release.yml, and by hand.
+  workflow_dispatch:
+  # From release.yml.
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: python-packages-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  source:
+    name: Source package
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.14.0
+      - run: cargo install cargo-about --version 0.9.3 --locked --features cli
+      - run: cargo about generate --locked --fail about.hbs -o ../THIRD_PARTY_LICENSES.txt
+        working-directory: python/binding
+      # cargo-about's standard text for a library whose own license it didn't find.
+      - name: Check that no copyright line is missing
+        run: |
+          if grep -iE '<year>.*<(copyright holder|owner)' python/THIRD_PARTY_LICENSES.txt; then exit 1; fi
+      # Also builds the package from the source package, as pip does on other platforms.
+      - run: uv build python --out-dir dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-package-source
+          path: dist/*.tar.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: third-party-licenses
+          path: python/THIRD_PARTY_LICENSES.txt
+          if-no-files-found: error
+
+  wheels:
+    name: Build and test (${{ matrix.runner }})
+    needs: source
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # The Linux ones also build for Alpine.
+        runner: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest, windows-11-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: third-party-licenses
+          path: python
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.14.0
+      # Its settings are in python/pyproject.toml.
+      - run: uv tool run cibuildwheel@4.4.0 python --output-dir dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-package-${{ matrix.runner }}
+          path: dist/*.whl
+          if-no-files-found: error
