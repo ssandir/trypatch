@@ -8,6 +8,7 @@ import type { Schema } from './schema/types'
 import type {
     AnyMethod,
     AnyMethodContext,
+    FunctionWrapper,
     LegacyMethodDecorator,
     MethodDescriptor,
     Stage3MethodDecorator,
@@ -15,23 +16,23 @@ import type {
 } from './types'
 
 /**
- * Method decorator that investigates a failed call (with an AI provider or your own handler) and returns the
- * value it recovers in place of the error, or rejects with the original error when nothing is recovered.
- * The decorated method must return a `Promise`; TC39 stage-3 and legacy `experimentalDecorators` both work.
+ * Investigates a failed call (with an AI provider or your own handler) and returns the value it recovers in place
+ * of the error, or rejects with the original error when nothing is recovered. Decorate a method (TC39 stage-3 or
+ * legacy `experimentalDecorators`) or call the result with a plain function; either must return a `Promise`.
  * @group Decorator
  */
 export function trypatch<
     ResultSchema extends Schema,
     ToolContext = unknown,
-> (options: TrypatchOptions<ResultSchema, ToolContext>): LegacyMethodDecorator & Stage3MethodDecorator<ResultSchema> {
+> (options: TrypatchOptions<ResultSchema, ToolContext>): LegacyMethodDecorator & Stage3MethodDecorator<ResultSchema> & FunctionWrapper<ResultSchema> {
     const logger = new Logger(options.logging)
     validateDeployContext(options.deployContext)
     if ('aiInvestigation' in options) {
         validateAiInvestigationOptions(options.aiInvestigation)
     }
 
-    // The two dialects call a decorator with different argument shapes, so we detect the caller's at runtime.
-    // The return type intersects both shapes so `tsc` accepts it under either `experimentalDecorators` setting.
+    // The two decorator dialects and a plain function call pass different argument shapes, so we detect which at runtime.
+    // The return type intersects all three so `tsc` accepts each, under either `experimentalDecorators` setting.
     return ((...args: unknown[]): unknown => {
         const [first, second, third] = args
 
@@ -43,12 +44,21 @@ export function trypatch<
             return applyStage3Decorator(options, logger, first as AnyMethod, second)
         }
 
-        throw new TrypatchFatalError('trypatch can only decorate methods')
-    }) as LegacyMethodDecorator & Stage3MethodDecorator<ResultSchema>
+        if (args.length === 1 && isPlainFunction(first)) {
+            return wrapPlainFunction(options, logger, first)
+        }
+
+        throw new TrypatchFatalError('trypatch can only wrap functions and methods')
+    }) as LegacyMethodDecorator & Stage3MethodDecorator<ResultSchema> & FunctionWrapper<ResultSchema>
 }
 
 function isStage3MethodContext (value: unknown): value is AnyMethodContext {
     return typeof value === 'object' && value !== null && 'kind' in value
+}
+
+function isPlainFunction (value: unknown): value is AnyMethod {
+    // Legacy class decorators also pass one argument, the class. Only a class has a `prototype` that can't be reassigned.
+    return typeof value === 'function' && Object.getOwnPropertyDescriptor(value, 'prototype')?.writable !== false
 }
 
 function applyStage3Decorator<S extends Schema, C> (
@@ -58,7 +68,7 @@ function applyStage3Decorator<S extends Schema, C> (
     context: AnyMethodContext,
 ): AnyMethod {
     if (context.kind !== 'method') {
-        throw new TrypatchFatalError('trypatch can only decorate methods')
+        throw new TrypatchFatalError('trypatch can only wrap functions and methods')
     }
 
     const methodDescriptor = {
@@ -82,7 +92,7 @@ function applyLegacyDecorator<S extends Schema, C> (
 ): PropertyDescriptor {
     const originalMethod = descriptor.value as unknown
     if (typeof originalMethod !== 'function') {
-        throw new TrypatchFatalError('trypatch can only decorate methods')
+        throw new TrypatchFatalError('trypatch can only wrap functions and methods')
     }
 
     const methodDescriptor = {
@@ -99,6 +109,22 @@ function applyLegacyDecorator<S extends Schema, C> (
         ...descriptor,
         value: wrapMethod(methodDescriptor.method, options, logger, methodDescriptor),
     }
+}
+
+function wrapPlainFunction<S extends Schema, C> (
+    options: TrypatchOptions<S, C>,
+    logger: Logger,
+    originalFunction: AnyMethod,
+): AnyMethod {
+    const methodDescriptor = {
+        dialect: 'plainFunction',
+        name: originalFunction.name || '(anonymous)',
+        method: originalFunction,
+        static: false,
+        private: false,
+    } as const satisfies MethodDescriptor
+
+    return wrapMethod(originalFunction, options, logger, methodDescriptor)
 }
 
 function wrapMethod<S extends Schema, C> (

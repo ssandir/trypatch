@@ -1,5 +1,5 @@
 /**
- * Invalid trypatch usage (e.g. decorating something other than a method); always propagates.
+ * Invalid trypatch usage (e.g. decorating a class); always propagates.
  * @group Errors
  */
 export class TrypatchFatalError extends Error {

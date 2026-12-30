@@ -38,6 +38,7 @@ export type {
     CustomInvestigationErrorDefinition,
     CustomInvestigationOptions,
     DeployContext,
+    FunctionWrapper,
     InvestigationBehavior,
     InvestigationContext,
     InvestigationTool,
