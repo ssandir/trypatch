@@ -9,6 +9,14 @@ Recovers failed function calls at runtime. Each language has its own folder with
 
 [`spec/`](spec/README.md) has the cases every language's library must pass.
 
+## End-to-end tests
+
+Each language has its own in `<language>/e2e/`, with its own command. They run the built package against a real AI provider, so they cost money and are never part of a language's normal tests.
+
+- [`spec/e2eCases.json`](spec/e2eCases.json) lists the cases every language has to cover, with what each one checks. A new case goes there first. The normal tests of every language compare their e2e test files with the list, so CI fails when a case is missing in one of them.
+- Those tests only compare names, so keep the content the same by hand: when a case changes in one language, change the list and the other languages with it.
+- A language may differ in what only it has. In Python, for example, some cases decorate a sync function and some an async one, so that both are covered.
+
 ## Documentation
 
 - Consumer docs state each fact once.

@@ -1,0 +1,31 @@
+[
+  {
+    "name": "claude",
+    "scenario": "A carrier answers with eta_days: null and a new eta_range, which the client's parser doesn't expect. Only the investigation tool shows that answer, and the AI has to write the quote itself.",
+    "checks": [
+      "The caller gets a valid quote with the values the carrier served, and etaDays inside eta_range",
+      "onAiInvestigationEnd gets one outcome, with the same quote and an explanation",
+      "The AI called the investigation tool",
+      "The first request contains the function's name, the error's name and its cause",
+      "The access token in the error's request headers is sent as a placeholder",
+      "No request contains the API key, the access token or the customer's email",
+      "Callbacks still get the real email",
+      "Calls that succeed send nothing to the provider",
+      "trypatch logs no errors"
+    ]
+  },
+  {
+    "name": "claude-memory",
+    "scenario": "A carrier answers three calls with 503 and a Retry-After header, the third one longer than the first. The AI may only recover through the retry tool, and memory needs two confirmations.",
+    "checks": [
+      "Every caller gets the quote the carrier served for the retry",
+      "The outcomes come from an investigation, a memory confirmation and memory, in this order",
+      "The first two calls send requests to the provider, and the third sends none",
+      "The first investigation called trypatch's own wait tool",
+      "The first request offers the wait tool, contains the Retry-After header and asks for a matcher and builder",
+      "The second call asks the AI to confirm what memory has",
+      "No request contains the API key or the access token",
+      "trypatch logs no errors"
+    ]
+  }
+]

@@ -66,4 +66,6 @@ A new platform goes into the workflow and into `targets` in `about.toml`. `cibui
 - `tests/test_shared_cases.py` runs [`../spec/`](../spec/README.md) for every service, for sync functions and for async ones on asyncio and on Trio.
 - `tests/scripted_provider.py` plays the AI provider. No test calls a real one.
 
+- [`e2e/`](e2e/AGENTS.md) runs the built package against real Claude, with its own command. It isn't part of `uv run pytest`, but mypy and ruff check it.
+
 One build works on every Python version from 3.12 on. Try another one with `uv run --isolated --python 3.15 pytest`.

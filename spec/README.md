@@ -25,6 +25,10 @@ Two placeholders are filled in when a case runs:
 - `$ORDER`: how an expression reads the `order` argument, `args[0]` in JavaScript and `args.order` in Python
 - `$EMAIL_PLACEHOLDER`: what the request showed instead of the email
 
+## End-to-end cases
+
+`e2eCases.json` lists what each language's `e2e/` folder tests with a real AI provider. A case's `name` is the name of its test file, such as `claude-memory.e2e.ts` and `test_claude_memory.py`. Only the names are compared, so `scenario` and `checks` are written for people.
+
 ## Changing cases
 
 Cases describe the documented behavior. When a library gets one wrong, keep the case and list it as failing in that library's test, e.g. [`js/src/sharedCases.spec.ts`](../js/src/sharedCases.spec.ts).

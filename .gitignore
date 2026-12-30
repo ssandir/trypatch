@@ -56,3 +56,6 @@ lerna-debug.log*
 # e2e (see js/e2e/AGENTS.md)
 js/e2e/.pack/
 js/e2e/output/
+python/e2e/output/
+# Not in git, so its dependencies resolve fresh, as for a consumer installing today.
+python/e2e/uv.lock

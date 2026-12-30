@@ -48,7 +48,7 @@ uv run pytest
 
 ## End-to-end tests
 
-`js/e2e/` runs real investigations against Claude, so it costs money and isn't part of `npm test`. Maintainers run it on pull requests when a change needs it. If you have your own Anthropic API key, [js/e2e/README.md](js/e2e/README.md) explains how to run it locally.
+`js/e2e/` and `python/e2e/` run real investigations against Claude, so they cost money and aren't part of the normal tests. Maintainers run them on pull requests when a change needs it. If you have your own Anthropic API key, [js/e2e/README.md](js/e2e/README.md) and [python/e2e/README.md](python/e2e/README.md) explain how to run them locally.
 
 ## Pull requests
 

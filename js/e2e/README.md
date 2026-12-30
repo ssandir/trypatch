@@ -46,7 +46,7 @@ npm test -- claude-memory
 
 ## Running in CI
 
-Comment `[e2e]` on a pull request. Only the repository owner can trigger it, since the job runs the PR's code with the API key and that code can read it. `.github/workflows/e2e.yml` reacts 👀 to the comment, tests the PR's head commit as it was at that moment, and reports an `e2e` status on that commit (then 🚀 or 😕 on the comment). Reports are uploaded as the `e2e-reports` artifact, also on failure.
+Comment `[e2e js]` on a pull request, or `[e2e]` to run Python's tests too. Only the repository owner can trigger it, since the job runs the PR's code with the API key and that code can read it. `.github/workflows/e2e.yml` reacts 👀 to the comment, tests the PR's head commit as it was at that moment, and reports an `e2e (js)` status on that commit (then 🚀 or 😕 on the comment). Reports are uploaded as the `e2e-reports-js` artifact, also on failure.
 
 The key comes from the `ANTHROPIC_API_KEY` secret of the `e2e` GitHub environment. Like every `issue_comment` workflow, it only runs once the workflow file is on the default branch.
 
