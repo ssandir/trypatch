@@ -11,6 +11,7 @@
 - A missing `ANTHROPIC_API_KEY` must fail the run, not skip it: a skipped e2e reads as a pass.
 - CI runs this only when the repository owner comments `[e2e]` or `[e2e js]` on a PR (`.github/workflows/e2e.yml`); never make it run automatically on push or PR events.
 
+- At least one case decorates a method and at least one wraps a plain function, because `trypatch` receives them differently. Legacy decorators are only covered by the library's unit tests.
 - [`../../spec/e2eCases.json`](../../spec/e2eCases.json) lists the cases that every language has to cover, by the name of the test file. The rules for keeping them the same are in the root `AGENTS.md`.
 
 ## Running
@@ -24,8 +25,8 @@ npm test
 
 ## Layout
 
-- `claude.e2e.ts`: the changed-response-format test. The "application code" (a shipping-quote client decorated with `@trypatch`) lives at the top of the file on purpose, so the scenario reads like a real consumer.
-- `claude-memory.e2e.ts`: the transient-failure and memory test. The stub answers 503 + `Retry-After` for three orders with `memory.confirmationsRequired: 2`: the first investigation must use the built-in `trypatch_builtin_wait` before the `retryQuoteRequest` result tool succeeds and remembers that as a builder with a wait step, the second gets a confirmation turn, the third is retried from memory with no provider request. The third `Retry-After` is longer than the first, so the builder has to read it from the error. Its application code is a trimmed copy of the first file's, kept in the file for the same reason.
+- `claude.e2e.ts`: the changed-response-format test, with a decorated method. The "application code" (a shipping-quote client decorated with `@trypatch`) lives at the top of the file on purpose, so the scenario reads like a real consumer.
+- `claude-memory.e2e.ts`: the transient-failure and memory test, with a wrapped plain function. The stub answers 503 + `Retry-After` for three orders with `memory.confirmationsRequired: 2`: the first investigation must use the built-in `trypatch_builtin_wait` before the `retryQuoteRequest` result tool succeeds and remembers that as a builder with a wait step, the second gets a confirmation turn, the third is retried from memory with no provider request. The third `Retry-After` is longer than the first, so the builder has to read it from the error. Its application code is a trimmed copy of the first file's, with a function instead of the class, kept in the file for the same reason.
 - `support/carrierStub.ts`: local fake carrier API plus an APM-style request log the investigation tool reads; `throttle(seconds)` makes it answer 503 + `Retry-After`.
 - `support/recorder.ts`: captures provider HTTP traffic through the public `fetch` option, trypatch's log calls, and writes the report.
 - `output/` (gitignored): one JSON report per test per run, written even when the test fails.

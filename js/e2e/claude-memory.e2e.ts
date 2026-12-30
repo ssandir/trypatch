@@ -124,14 +124,8 @@ const retryQuoteRequest = defineTool({
     },
 })
 
-class ShippingQuoteClient {
-    constructor (
-        private readonly baseUrl: string,
-        private readonly apiKey: string,
-        private readonly accessToken: string,
-    ) {}
-
-    @trypatch({
+function createGetQuote (baseUrl: string, apiKey: string, accessToken: string): (order: Order) => Promise<Quote> {
+    return trypatch({
         logging: { logger: createRecordingLogger(logs) },
         timeoutMs: 120_000,
         aiInvestigation: {
@@ -151,12 +145,11 @@ class ShippingQuoteClient {
                 investigationEnds.push(outcome)
             },
         },
-    })
-    async getQuote (order: Order): Promise<Quote> {
+    })(async function getQuote (order: Order): Promise<Quote> {
         const request: CarrierRequest = {
             method: 'POST',
-            url: `${this.baseUrl}/v2/quotes?api_key=${this.apiKey}`,
-            headers: { 'content-type': 'application/json', authorization: `Bearer ${this.accessToken}` },
+            url: `${baseUrl}/v2/quotes?api_key=${apiKey}`,
+            headers: { 'content-type': 'application/json', authorization: `Bearer ${accessToken}` },
             body: JSON.stringify(order),
         }
         try {
@@ -165,7 +158,7 @@ class ShippingQuoteClient {
             failedRequests.set(order.orderId, request)
             throw error
         }
-    }
+    })
 }
 
 // ---- Test ---------------------------------------------------------------------------------
@@ -208,7 +201,7 @@ void describe('claude investigation with memory of a transient carrier failure',
     })
 
     void it('waits and retries, confirms the remembered wait-and-retry, then reuses it without a provider call', { timeout: 240_000 }, async () => {
-        const client = new ShippingQuoteClient(stub.baseUrl, carrierApiKey, carrierAccessToken)
+        const getQuote = createGetQuote(stub.baseUrl, carrierApiKey, carrierAccessToken)
         const results: CallResult[] = []
 
         for (const { retryAfterSeconds, order } of throttledOrders) {
@@ -218,7 +211,7 @@ void describe('claude investigation with memory of a transient carrier failure',
             const startedAt = Date.now()
             const result: CallResult = { orderId: order.orderId, retryAfterSeconds, providerRequests: 0, durationMs: 0 }
             try {
-                result.quote = await client.getQuote(order)
+                result.quote = await getQuote(order)
             } catch (error) {
                 result.thrown = error
             }
@@ -282,6 +275,7 @@ void describe('claude investigation with memory of a transient carrier failure',
         assert.ok(waitCalls.length > 0, `the first investigation should have called ${WAIT_TOOL_NAME}`)
 
         assert.ok(exchanges.length > 0 && exchanges.every(exchange => exchange.url.includes('/v1/messages')))
+        assert.ok(requestBodies[0]?.includes('Method: getQuote'), 'the wrapped function\'s name should reach the prompt')
         assert.ok(requestBodies[0]?.includes(WAIT_TOOL_NAME), 'the built-in wait tool should be offered by default')
         assert.ok(requestBodies[0]?.includes('retry-after'), 'the Retry-After header should reach the prompt')
         assert.ok(requestBodies[0]?.includes('Memory expressions are CEL'), 'the first investigation should be asked for a matcher and builder')

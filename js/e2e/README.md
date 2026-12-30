@@ -16,7 +16,7 @@ On the way, three fake secrets have to be redacted before they reach Anthropic: 
 
 ### Transient failure with `Retry-After`, remembered (`claude-memory.e2e.ts`)
 
-The carrier stub is throttled before each of three orders: quote requests answer `503` with a `Retry-After` header (5, 5, then 8 seconds) until that time has passed, and a retry before then gets `503` again. The thrown `CarrierError` carries the response, headers included, so the model sees `retry-after` in the prompt.
+Here `getQuote(order)` is a plain function wrapped with `trypatch(options)`. The carrier stub is throttled before each of three orders: quote requests answer `503` with a `Retry-After` header (5, 5, then 8 seconds) until that time has passed, and a retry before then gets `503` again. The thrown `CarrierError` carries the response, headers included, so the model sees `retry-after` in the prompt.
 
 The model has no investigation tools of its own, only the built-in `trypatch_builtin_wait` that trypatch adds by default, and one result tool, `retryQuoteRequest`, that replays the failed request. `allowDirectResultCreation` is off, so the only way to a `Quote` is to wait out `Retry-After` and then pick the retry.
 
@@ -37,10 +37,10 @@ npm test
 To run a single test:
 
 ```bash
-# Changed response format (claude.e2e.ts)
+# Changed response format, with a decorated method (claude.e2e.ts)
 npm test -- claude
 
-# Transient failure with Retry-After, remembered (claude-memory.e2e.ts)
+# Transient failure with Retry-After, remembered, with a plain function (claude-memory.e2e.ts)
 npm test -- claude-memory
 ```
 
