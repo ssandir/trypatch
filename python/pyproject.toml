@@ -1,6 +1,6 @@
 [project]
 name = "trypatch"
-version = "0.7.0"
+version = "0.9.0"
 description = "Recovers failed function calls at runtime"
 readme = "README.md"
 license = "Apache-2.0"
