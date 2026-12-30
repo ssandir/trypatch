@@ -257,11 +257,11 @@ def test_starts_no_more_tools_of_a_sync_function_after_the_timeout() -> None:
     def find(sku: str) -> None:
         """Finds."""
         runs.append(sku)
-        time.sleep(0.1)
+        time.sleep(0.6)
 
     calls = [{"name": "find", "input": {"sku": sku}} for sku in ("a", "b", "c")]
     with pytest.raises(ValueError, match="no price"):
-        get_price(investigate(calls, is_async=False, investigation_tools=[find]), event_loop=None, timeout_ms=50)
+        get_price(investigate(calls, is_async=False, investigation_tools=[find]), event_loop=None, timeout_ms=500)
     assert runs == ["a"]
 
 
