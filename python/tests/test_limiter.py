@@ -11,7 +11,8 @@ import anyio
 import anyio.lowlevel
 import httpx2
 import pytest
-from scripted_provider import ScriptedProvider, ToolCalls, write_answer
+from event_loops import ASYNC_EVENT_LOOPS, EVENT_LOOPS, call_failing_function
+from scripted_provider import FIVE, ScriptedProvider, ToolCalls, write_answer
 
 from trypatch import (
     AiInvestigation,
@@ -23,10 +24,6 @@ from trypatch import (
     trypatch,
 )
 from trypatch.investigation import investigation_limiter
-
-FIVE = write_answer({"type": "result", "result": 5})
-EVENT_LOOPS = pytest.mark.parametrize("event_loop", [None, "asyncio", "trio"], ids=["sync", "asyncio", "trio"])
-ASYNC_EVENT_LOOPS = pytest.mark.parametrize("event_loop", ["asyncio", "trio"])
 
 
 def enter(limiter: InvestigationLimiter, event_loop: str | None, work: Callable[[], object] = lambda: None) -> None:
@@ -43,14 +40,8 @@ def enter(limiter: InvestigationLimiter, event_loop: str | None, work: Callable[
 
 def get_price(event_loop: str | None, *, timeout_ms: int | None = None, **options: Any) -> int:
     decorate = trypatch(ai_investigation=AiInvestigation(**options), timeout_ms=timeout_ms)
-
-    def fail() -> int:
-        raise ValueError("no price")
-
-    async def fail_async() -> int:
-        raise ValueError("no price")
-
-    return decorate(fail)() if event_loop is None else anyio.run(decorate(fail_async), backend=event_loop)
+    price: int = call_failing_function(decorate, event_loop)
+    return price
 
 
 class QuotaInTest:

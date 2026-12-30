@@ -17,7 +17,7 @@ PROVIDER_NAMES = {Claude: "claude", OpenAi: "openai", OpenAiCompatible: "openai-
 def create_core_function(
     ai_investigation: AiInvestigation,
     result_type: pydantic.TypeAdapter[Any] | None,
-    custom_errors: list[CustomErrorFactory],
+    custom_error_factories: list[CustomErrorFactory],
 ) -> DecoratedFunction:
     provider = ai_investigation.investigation_provider
     behavior = _convert_to_core_names(ai_investigation.investigation_behavior)
@@ -31,7 +31,7 @@ def create_core_function(
         "investigationTools": _describe_tools(ai_investigation.investigation_tools),
         "mcpServers": [_describe_mcp_server(server) for server in ai_investigation.mcp_servers],
         "resultTools": _describe_tools(ai_investigation.result_tools),
-        "customErrors": [_describe_custom_error(custom_error) for custom_error in custom_errors],
+        "customErrors": [_describe_custom_error(factory) for factory in custom_error_factories],
         "memory": ai_investigation.memory and _convert_to_core_names(ai_investigation.memory),
         "redactConfig": ai_investigation.redact_config and _convert_to_core_names(ai_investigation.redact_config),
     }
@@ -49,17 +49,14 @@ def _describe_tools(tools: Sequence[Tool[..., Any]]) -> list[dict[str, object]]:
 
 
 def _describe_mcp_server(server: McpServer) -> dict[str, object]:
-    return {
-        "name": server.name,
-        "allowedTools": None if server.allowed_tools is None else list(server.allowed_tools),
-    }
+    return {"name": server.name, "allowedTools": server.allowed_tools}
 
 
-def _describe_custom_error(custom_error: CustomErrorFactory) -> dict[str, object]:
-    parameters_type = custom_error.parameters_type
+def _describe_custom_error(factory: CustomErrorFactory) -> dict[str, object]:
+    parameters_type = factory.parameters_type
     return {
-        "name": custom_error.name,
-        "description": custom_error.definition.description,
+        "name": factory.name,
+        "description": factory.definition.description,
         "errorParameterSchema": None if parameters_type is None else parameters_type.json_schema(),
     }
 

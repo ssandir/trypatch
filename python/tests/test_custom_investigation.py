@@ -7,6 +7,7 @@ from typing import Any
 import anyio
 import anyio.lowlevel
 import pytest
+from event_loops import ASYNC_EVENT_LOOPS, EVENT_LOOPS, call_failing_function
 
 from trypatch import (
     AiInvestigation,
@@ -18,8 +19,6 @@ from trypatch import (
     TrypatchFatalError,
     trypatch,
 )
-
-EVENT_LOOPS = pytest.mark.parametrize("event_loop", [None, "asyncio", "trio"], ids=["sync", "asyncio", "trio"])
 
 
 class OutOfStock(Exception): ...
@@ -36,16 +35,8 @@ def get_price(
         custom_investigation=CustomInvestigation(investigate=investigate, custom_errors=custom_errors),
         timeout_ms=timeout_ms,
     )
-
-    def fail(sku: str) -> int:
-        raise ValueError("no price")
-
-    async def fail_async(sku: str) -> int:
-        raise ValueError("no price")
-
-    if event_loop is None:
-        return decorate(fail)("pen")
-    return anyio.run(decorate(fail_async), "pen", backend=event_loop)
+    price: int = call_failing_function(decorate, event_loop)
+    return price
 
 
 def raise_error(error: Exception) -> Callable[[FailedCall], object]:
@@ -68,7 +59,7 @@ def test_the_caller_gets_what_it_returns(event_loop: str | None) -> None:
     assert (str(failed_call.error), failed_call.arguments) == ("no price", {"sku": "pen"})
 
 
-@pytest.mark.parametrize("event_loop", ["asyncio", "trio"])
+@ASYNC_EVENT_LOOPS
 def test_an_async_function_can_investigate_in_its_event_loop(event_loop: str) -> None:
     threads: list[threading.Thread] = []
 
@@ -157,5 +148,7 @@ def test_needs_either_an_ai_or_a_custom_investigation() -> None:
 
 
 def test_rejects_custom_errors_that_arent_exception_classes() -> None:
-    with pytest.raises(TrypatchConfigError, match="have to be exception classes, not OutOfStock"):
+    with pytest.raises(
+        TrypatchConfigError, match="custom_errors of CustomInvestigation takes exception classes, not OutOfStock"
+    ):
         CustomInvestigation(investigate=lambda _failed_call: 5, custom_errors=[OutOfStock("pen")])  # type: ignore[list-item]

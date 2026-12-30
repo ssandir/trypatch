@@ -8,7 +8,7 @@ from typing import Any
 import pydantic
 
 from ..errors import TrypatchConfigError
-from ..options.described_types import describe_type
+from ..options.described_types import create_type_adapter
 
 if sys.version_info >= (3, 14):
     import annotationlib
@@ -20,7 +20,9 @@ def read_result_type(function: FunctionType, result_schema: object) -> pydantic.
     return_type = result_schema if result_schema is not None else _read_return_type(function)
     if return_type is type(None):
         return None
-    return describe_type(return_type, used_for=f"The return type of {function.__qualname__}, or its result_schema,")
+    return create_type_adapter(
+        return_type, used_for=f"The return type of {function.__qualname__}, or its result_schema,"
+    )
 
 
 def _read_return_type(function: FunctionType) -> object:

@@ -4,7 +4,7 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
-from scripted_provider import ScriptedProvider, ToolCalls, write_answer
+from scripted_provider import FIVE, ScriptedProvider, ToolCalls, write_answer
 
 from trypatch import (
     AiInvestigation,
@@ -18,8 +18,6 @@ from trypatch import (
     TrypatchFatalError,
     trypatch,
 )
-
-FIVE = write_answer({"type": "result", "result": 5})
 
 
 class OutOfStock(Exception): ...
@@ -76,7 +74,7 @@ def test_sanitized_arguments_are_all_the_ai_and_memory_see() -> None:
         },
     ]
     started: list[FailedCall] = []
-    provider = ScriptedProvider("claude", [read_arguments, FIVE[:-1] + ', "memory": null}'])
+    provider = ScriptedProvider("claude", [read_arguments, write_answer({"type": "result", "result": 5}, memory=None)])
     prices = create_prices(
         provider,
         for_ai={

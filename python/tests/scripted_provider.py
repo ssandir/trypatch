@@ -54,8 +54,11 @@ class ScriptedProvider:
         return httpx2.Response(200, text=text.replace("$EMAIL_PLACEHOLDER", placeholder[0] if placeholder else ""))
 
 
-def write_answer(outcome: Mapping[str, object]) -> str:
-    return json.dumps({"outcome": {"explanation": "because", **outcome}})
+def write_answer(outcome: Mapping[str, object], **beside_outcome: object) -> str:
+    return json.dumps({"outcome": {"explanation": "because", **outcome}, **beside_outcome})
+
+
+FIVE = write_answer({"type": "result", "result": 5})
 
 
 def _write_claude_answer(text: str) -> dict[str, object]:

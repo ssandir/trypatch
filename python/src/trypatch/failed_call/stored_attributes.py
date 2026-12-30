@@ -5,7 +5,7 @@ from typing import Protocol, TypeGuard
 HTTP_LIBRARIES = ("requests", "httpx", "httpx2")
 
 
-class HttpResponse(Protocol):
+class LibraryResponse(Protocol):
     status_code: int
     headers: Mapping[str, str]
     text: str
@@ -40,13 +40,13 @@ def read_error_attributes(error: BaseException) -> dict[str, object]:
     return attributes | read_stored_attributes(error)
 
 
-def _is_http_response(value: object) -> TypeGuard[HttpResponse]:
+def _is_http_response(value: object) -> TypeGuard[LibraryResponse]:
     library = type(value).__module__.partition(".")[0]
     return library in HTTP_LIBRARIES and type(value).__name__ == "Response"
 
 
-def _read_http_response(response: HttpResponse) -> dict[str, object]:
-    """What the server said, which the libraries store privately, instead of their public connection details."""
+def _read_http_response(response: LibraryResponse) -> dict[str, object]:
+    """What the server said, instead of the connection details the libraries also store. They keep the body privately."""
     attributes: dict[str, object] = {"status_code": response.status_code, "headers": dict(response.headers)}
     # Before the body has arrived, `text` would wait for it or raise.
     if isinstance(vars(response).get("_content"), bytes):

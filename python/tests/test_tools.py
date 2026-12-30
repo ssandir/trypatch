@@ -8,14 +8,12 @@ from typing import TYPE_CHECKING, Annotated, Any
 
 import pydantic
 import pytest
-from scripted_provider import ScriptedProvider, ToolCalls, write_answer
+from scripted_provider import FIVE, ScriptedProvider, ToolCalls, write_answer
 
 from trypatch import AiInvestigation, Tool, TrypatchConfigError, TrypatchFatalError, tool, trypatch
 
 if TYPE_CHECKING:
     from decimal import Decimal
-
-FIVE = write_answer({"type": "result", "result": 5})
 
 
 def recover_price(*replies: str | ToolCalls, **options: Any) -> tuple[int, ScriptedProvider]:
@@ -86,6 +84,19 @@ def test_sends_what_a_tool_returns_as_json() -> None:
     assert "Basket(items=['pen'], itself=<circular>)" in basket
     assert "_w==" in data
     assert "IndexError: list index out of range" in failure
+
+
+def test_says_when_it_cuts_a_long_text() -> None:
+    calls: ToolCalls = [{"name": "trypatch_builtin_read_call_context", "input": {"root": "args", "path": ["page"]}}]
+    provider = ScriptedProvider("claude", [calls, FIVE])
+
+    @trypatch(ai_investigation=AiInvestigation(investigation_provider=provider.create_options(is_async=False)))
+    def count_words(page: str) -> int:
+        raise ValueError
+
+    assert count_words("a " * 60_000) == 5
+    [page] = read_tool_replies(provider)
+    assert page.endswith("a ... 20000 more characters")
 
 
 def test_reads_what_the_prompt_cut_short() -> None:
@@ -184,6 +195,10 @@ def test_bound_methods_can_be_tools_and_tools_can_be_called() -> None:
 
 
 def test_rejects_functions_the_ai_cant_call() -> None:
+    class PriceList:
+        def find(self, sku: str) -> None:
+            """Finds."""
+
     def without_docstring() -> None: ...
 
     def with_any_arguments(*skus: str) -> None:
@@ -201,6 +216,7 @@ def test_rejects_functions_the_ai_cant_call() -> None:
         (with_type_for_type_checkers, "'Decimal' is not defined"),
         (with_unknown_type, "can't be described to the AI"),
         (print, "not a builtin_function_or_method"),
+        (PriceList.find, r"PriceList.find has no object to run on, so pass the method of one"),
     ]
     for function, message in functions:
         with pytest.raises(TrypatchConfigError, match=message):

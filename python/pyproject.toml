@@ -5,6 +5,38 @@ description = "Recovers failed function calls at runtime"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "THIRD_PARTY_LICENSES.txt"]
+authors = [{ name = "Sandi Režonja", email = "sandi@trypatch.dev" }]
+keywords = [
+    "decorator",
+    "error-handling",
+    "error-recovery",
+    "self-healing",
+    "resilience",
+    "fallback",
+    "ai",
+    "llm",
+    "openai",
+    "claude",
+    "mcp",
+    "redaction",
+    "python",
+    "asyncio",
+    "trio",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Framework :: AsyncIO",
+    "Framework :: Pydantic",
+    "Framework :: Trio",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
+]
 requires-python = ">=3.12"
 dependencies = [
     "aiologic>=0.17",
@@ -18,6 +50,7 @@ dependencies = [
 Homepage = "https://trypatch.dev"
 Documentation = "https://trypatch.dev/docs/python/"
 Repository = "https://github.com/ssandir/trypatch"
+Issues = "https://github.com/ssandir/trypatch/issues"
 Changelog = "https://github.com/ssandir/trypatch/releases"
 
 [dependency-groups]

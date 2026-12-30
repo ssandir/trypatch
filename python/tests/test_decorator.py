@@ -201,6 +201,16 @@ def test_reads_a_return_type_defined_after_the_function() -> None:
         del globals()["PriceDefinedLater"]
 
 
+@pytest.mark.parametrize("option", ["prompt", "sanitize_args"])
+def test_rejects_an_async_function_that_prepares_the_prompt(option: str) -> None:
+    async def prepare(value: Any) -> Any:
+        return value
+
+    options: dict[str, Any] = {option: prepare}
+    with pytest.raises(TrypatchConfigError, match=f"The {option} of InvestigationBehavior can't be async"):
+        InvestigationBehavior(**options)
+
+
 def test_rejects_what_it_cant_recover() -> None:
     sync_options = investigate(answer_with())
 

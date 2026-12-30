@@ -1,26 +1,23 @@
 import asyncio
 import datetime
-import json
 from collections.abc import Awaitable
 from decimal import Decimal
 
 import pytest
-from scripted_provider import ScriptedProvider
+from scripted_provider import ScriptedProvider, write_answer
 
 from trypatch import AiInvestigation, InvestigationMemory, InvestigationMemoryStore, TrypatchConfigError, trypatch
 
 
 def write_learned_answer(result: float, *, matcher: str, result_expression: str) -> str:
     outcome_expression = f"{{'type': 'result', 'result': {result_expression}}}"
-    return json.dumps(
-        {
-            "outcome": {"type": "result", "result": result, "explanation": "because"},
-            "memory": {"matcher": matcher, "builder": {"steps": [], "outcomeExpression": outcome_expression}},
-        }
+    return write_answer(
+        {"type": "result", "result": result},
+        memory={"matcher": matcher, "builder": {"steps": [], "outcomeExpression": outcome_expression}},
     )
 
 
-FIVE = write_learned_answer(5, matcher="error.name == 'ValueError'", result_expression="5.0")
+LEARNED_FIVE = write_learned_answer(5, matcher="error.name == 'ValueError'", result_expression="5.0")
 
 
 class SyncStore:
@@ -57,9 +54,14 @@ class StoreWithHiddenAsync(AsyncStore):
         return super().set(key, value)
 
 
-class FailingStore(SyncStore):
+class StoreThatCantRead(SyncStore):
     def get(self, key: str) -> bytes | None:
         raise ConnectionError("store is down")
+
+
+class StoreThatCantWrite(SyncStore):
+    def set(self, key: str, value: str) -> None:
+        raise ConnectionError("store is full")
 
 
 def remember_at_once(store: InvestigationMemoryStore | None = None) -> InvestigationMemory:
@@ -91,7 +93,7 @@ def test_expressions_read_real_dates_and_numbers() -> None:
 
 
 def test_every_function_has_its_own_memory_without_a_store() -> None:
-    provider = ScriptedProvider("claude", [FIVE, FIVE])
+    provider = ScriptedProvider("claude", [LEARNED_FIVE, LEARNED_FIVE])
     decorate = trypatch(
         ai_investigation=AiInvestigation(
             investigation_provider=provider.create_options(is_async=False), memory=remember_at_once()
@@ -108,7 +110,7 @@ def test_every_function_has_its_own_memory_without_a_store() -> None:
 
 @pytest.mark.parametrize("store", [SyncStore(), AsyncStore(), StoreWithHiddenAsync()], ids=lambda s: type(s).__name__)
 def test_an_async_function_can_have_any_store(store: SyncStore | AsyncStore) -> None:
-    provider = ScriptedProvider("claude", [FIVE])
+    provider = ScriptedProvider("claude", [LEARNED_FIVE])
 
     async def call_after_a_restart() -> float:
         @trypatch(
@@ -128,7 +130,7 @@ def test_an_async_function_can_have_any_store(store: SyncStore | AsyncStore) -> 
 
 
 def raise_with_store(store: InvestigationMemoryStore) -> None:
-    provider = ScriptedProvider("claude", [FIVE])
+    provider = ScriptedProvider("claude", [LEARNED_FIVE])
 
     @trypatch(
         ai_investigation=AiInvestigation(
@@ -143,8 +145,12 @@ def raise_with_store(store: InvestigationMemoryStore) -> None:
 
 @pytest.mark.parametrize(
     ("store", "logged"),
-    [(FailingStore(), "ConnectionError: store is down"), (StoreWithHiddenAsync(), "StoreWithHiddenAsync.get is async")],
-    ids=["down", "async"],
+    [
+        (StoreThatCantRead(), "Reading memory failed: ConnectionError: store is down"),
+        (StoreThatCantWrite(), "Writing memory failed: ConnectionError: store is full"),
+        (StoreWithHiddenAsync(), "StoreWithHiddenAsync.get is async"),
+    ],
+    ids=["can't read", "can't write", "async"],
 )
 def test_raises_the_original_error_when_the_store_fails(
     store: InvestigationMemoryStore, logged: str, caplog: pytest.LogCaptureFixture

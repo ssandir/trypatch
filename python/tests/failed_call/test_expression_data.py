@@ -1,5 +1,6 @@
 import datetime
 import enum
+import json
 import uuid
 from collections import deque
 from dataclasses import dataclass
@@ -77,3 +78,24 @@ def test_leaves_out_what_cant_be_read() -> None:
         "order": {"id": 5, "itself": None},
         "error": None,
     }
+
+
+def test_converts_large_values_less_deep() -> None:
+    @dataclass
+    class Customer:
+        orders: list["Order"]
+
+    @dataclass
+    class Order:
+        id: int
+        customer: Customer
+
+    customer = Customer([])
+    orders = [Order(id, customer) for id in range(1_000)]
+    # Another list, as a database library creates it.
+    customer.orders = list(orders)
+    converted = convert_to_expression_data({"orders": orders})
+    assert isinstance(converted, dict)
+    assert [order["id"] for order in converted["orders"]] == list(range(1_000))
+    # Not a million orders, 1,000 for each customer.
+    assert len(json.dumps(converted)) < 1_000_000

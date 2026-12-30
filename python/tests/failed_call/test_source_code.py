@@ -21,6 +21,12 @@ class Prices:
         # The price in cents.
         return len(sku)
 
+    def load(self) -> str:
+        return """
+SELECT *
+    FROM prices
+"""
+
 
 in_a_lambda = recover(api_key="secret")(lambda: 1)
 
@@ -29,6 +35,11 @@ def test_leaves_out_the_decorators() -> None:
     assert read_source_code(Prices.get) == (
         "async def get(self, sku: str) -> int:\n    # The price in cents.\n    return len(sku)"
     )
+
+
+def test_reads_a_method_with_an_unindented_text() -> None:
+    assert isinstance(Prices.load, FunctionType)
+    assert read_source_code(Prices.load) == ('def load(self) -> str:\n    return """\nSELECT *\nFROM prices\n"""')
 
 
 def test_gives_up_on_code_it_cant_find_or_separate_from_the_decorator() -> None:

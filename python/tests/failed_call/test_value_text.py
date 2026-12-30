@@ -5,7 +5,7 @@ from decimal import Decimal
 
 import pytest
 
-from trypatch.failed_call.value_text import format_value
+from trypatch.failed_call.value_text import MAX_TOTAL_CHARACTERS, ValuePrinter, format_value
 
 
 class Status(enum.Enum):
@@ -82,6 +82,31 @@ def test_shortens_deep_and_long_values() -> None:
     long_texts = [["a" * 2_000] * 20] * 20
     assert format_value(long_texts).endswith("more characters")
     assert len(format_value(long_texts)) < 101_000
+
+
+def test_stops_printing_what_the_ai_wont_see() -> None:
+    @dataclass
+    class Product:
+        categories: list["Category"]
+
+    @dataclass
+    class Category:
+        products: list[Product]
+
+    categories = [Category([]) for _ in range(100)]
+    products = [Product(list(categories)) for _ in range(100)]
+    for category in categories:
+        category.products = list(products)
+    # Without a limit, it's 27 million characters after more than 10 seconds.
+    printed_characters = len(ValuePrinter().repr(products))
+    # Not in the `assert`, because pytest would print the products with their own `__repr__`, which takes minutes.
+    assert printed_characters < 20 * MAX_TOTAL_CHARACTERS
+
+
+def test_shows_what_caused_an_error() -> None:
+    error = ValueError("no price")
+    error.__cause__ = KeyError("pen")
+    assert format_value([error]) == "[ValueError(message='no price', cause=KeyError(message=\"'pen'\"))]"
 
 
 def test_goes_on_after_a_value_it_cant_read() -> None:

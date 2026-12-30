@@ -12,14 +12,13 @@ import anyio
 import anyio.lowlevel
 import psutil
 import pytest
+from event_loops import EVENT_LOOPS, call_failing_function, decorate_failing_function
 from mcp import Client, StdioServerParameters
 from mcp.server import MCPServer
-from scripted_provider import ScriptedProvider, ToolCalls, write_answer
+from scripted_provider import FIVE, ScriptedProvider, ToolCalls
 
 from trypatch import AiInvestigation, InvestigationLimiter, McpServer, TrypatchConfigError, trypatch
 
-FIVE = write_answer({"type": "result", "result": 5})
-EVENT_LOOPS = pytest.mark.parametrize("event_loop", [None, "asyncio", "trio"], ids=["sync", "asyncio", "trio"])
 SERVER_PROCESS = Path(__file__).parent / "mcp_server_process.py"
 
 prices = MCPServer("prices")
@@ -57,7 +56,7 @@ def is_running(process_id_file: Path) -> bool:
     return psutil.pid_exists(int(process_id_file.read_text()))
 
 
-def create_function(event_loop: str | None, provider: ScriptedProvider, **options: Any) -> Callable[[], Any]:
+def create_decorator(event_loop: str | None, provider: ScriptedProvider, **options: Any) -> Callable[[Any], Any]:
     timeout_ms = options.pop("timeout_ms", None)
     ai_investigation = AiInvestigation(
         investigation_provider=provider.create_options(is_async=event_loop is not None),
@@ -65,20 +64,11 @@ def create_function(event_loop: str | None, provider: ScriptedProvider, **option
         redact_config=False,
         **options,
     )
-    decorate = trypatch(ai_investigation=ai_investigation, timeout_ms=timeout_ms)
-
-    def fail() -> int:
-        raise ValueError("no price")
-
-    async def fail_async() -> int:
-        raise ValueError("no price")
-
-    return decorate(fail) if event_loop is None else decorate(fail_async)
+    return trypatch(ai_investigation=ai_investigation, timeout_ms=timeout_ms)
 
 
 def get_price(event_loop: str | None, provider: ScriptedProvider, **options: Any) -> int:
-    function = create_function(event_loop, provider, **options)
-    price: int = function() if event_loop is None else anyio.run(function, backend=event_loop)
+    price: int = call_failing_function(create_decorator(event_loop, provider, **options), event_loop)
     return price
 
 
@@ -200,7 +190,8 @@ def test_a_server_that_doesnt_close_cant_hold_up_a_sync_function_after_the_timeo
 
 def test_cancelling_a_call_ends_its_servers(tmp_path: Path) -> None:
     provider = ScriptedProvider("claude", [[{"name": "process__wait", "input": {}}]])
-    function = create_function("asyncio", provider, mcp_servers=[connect_to_process(tmp_path / "id")])
+    decorate = create_decorator("asyncio", provider, mcp_servers=[connect_to_process(tmp_path / "id")])
+    function = decorate_failing_function(decorate, "asyncio")
 
     async def cancel_while_the_tool_runs() -> None:
         call = asyncio.create_task(function())
@@ -262,3 +253,9 @@ def test_rejects_a_server_name_the_ai_couldnt_use() -> None:
         get_price(
             None, ScriptedProvider("claude", []), mcp_servers=[McpServer(name="my shop", connect=connect_to_prices)]
         )
+
+
+def test_rejects_one_text_instead_of_a_list_of_allowed_tools() -> None:
+    server = McpServer(name="shop", connect=connect_to_prices, allowed_tools="find_price")
+    with pytest.raises(TrypatchConfigError, match='string "find_price", expected a sequence'):
+        get_price(None, ScriptedProvider("claude", []), mcp_servers=[server])

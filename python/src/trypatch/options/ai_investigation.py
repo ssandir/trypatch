@@ -1,3 +1,4 @@
+import inspect
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, AbstractContextManager
 from dataclasses import dataclass, field
@@ -5,6 +6,7 @@ from typing import Any, Literal
 
 import httpx2
 
+from ..errors import TrypatchConfigError
 from ..failed_call.call import FailedCall
 from .core_names import CORE_NAMES
 from .custom_errors import CustomError
@@ -87,7 +89,8 @@ class InvestigationBehavior:
     system_prompt: str | None = None
     """Replaces the default one."""
     sanitize_args: Callable[[dict[str, Any]], dict[str, Any]] | None = None
-    """Changes the arguments before the AI or memory sees them. It gets a copy, by parameter name."""
+    """Gets the arguments by parameter name, and returns the ones the AI and memory see. The values are the caller's own
+    objects, so replace them instead of changing them."""
     allow_function_source: bool = False
     """Whether the AI sees the function's code. It's sent to the provider."""
     allow_direct_result_creation: bool = True
@@ -101,6 +104,11 @@ class InvestigationBehavior:
     allow_safe_toolbox: bool = True
     """Whether the AI also gets trypatch's own tools, which wait, encode and decode text, and read parts of the failed call
     the prompt cut short."""
+
+    def __post_init__(self) -> None:
+        for name, function in {"prompt": self.prompt, "sanitize_args": self.sanitize_args}.items():
+            if inspect.iscoroutinefunction(function):
+                raise TrypatchConfigError(f"The {name} of InvestigationBehavior can't be async")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -162,4 +170,4 @@ class AiInvestigation:
     """`False` sends everything as it is."""
     on_ai_investigation_end: Callable[[FailedCall, ResolvedOutcome], object] | None = None
     """Called with the AI's outcome before the caller gets it, but not when the investigation itself fails. When it raises,
-    the caller gets the original error, unless it raised a custom error with `propagate=True`."""
+    the caller gets the original error, unless it raised a `TrypatchFatalError` or a custom error with `propagate=True`."""
