@@ -15,6 +15,8 @@ __pycache__/
 # The compiled core, which `uv run` puts next to the Python code
 *.so
 *.pyd
+# Generated for a release, see python/AGENTS.md
+python/THIRD_PARTY_LICENSES.txt
 
 # Testing
 coverage/

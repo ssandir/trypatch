@@ -1,7 +1,6 @@
 import asyncio
 import json
 import logging
-import os
 import sys
 import time
 from collections.abc import Callable
@@ -11,6 +10,7 @@ from typing import Any
 
 import anyio
 import anyio.lowlevel
+import psutil
 import pytest
 from mcp import Client, StdioServerParameters
 from mcp.server import MCPServer
@@ -54,11 +54,7 @@ def connect_to_process(process_id_file: Path) -> McpServer:
 
 
 def is_running(process_id_file: Path) -> bool:
-    try:
-        os.kill(int(process_id_file.read_text()), 0)
-    except ProcessLookupError:
-        return False
-    return True
+    return psutil.pid_exists(int(process_id_file.read_text()))
 
 
 def create_function(event_loop: str | None, provider: ScriptedProvider, **options: Any) -> Callable[[], Any]:

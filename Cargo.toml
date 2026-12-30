@@ -11,3 +11,6 @@ unwrap_used = "deny"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+[profile.release]
+strip = "symbols"

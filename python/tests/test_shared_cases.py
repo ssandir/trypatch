@@ -26,13 +26,15 @@ from trypatch import (
 )
 
 SPEC_FOLDER = Path(__file__).parents[2] / "spec"
-DECORATED_FUNCTION = json.loads((SPEC_FOLDER / "decoratedFunction.json").read_text())
+DECORATED_FUNCTION = json.loads((SPEC_FOLDER / "decoratedFunction.json").read_text(encoding="utf-8"))
 
 
 def read_cases() -> list[dict[str, Any]]:
     files = sorted((SPEC_FOLDER / "cases").glob("*.json"))
     # `$ORDER` is how an expression reads the argument.
-    return [case for file in files for case in json.loads(file.read_text().replace("$ORDER", "args.order"))]
+    return [
+        case for file in files for case in json.loads(file.read_text(encoding="utf-8").replace("$ORDER", "args.order"))
+    ]
 
 
 class Quote(pydantic.BaseModel):

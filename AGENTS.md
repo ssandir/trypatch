@@ -18,6 +18,7 @@ Recovers failed function calls at runtime. Each language has its own folder with
 ## CI and releases
 
 - The ruleset for `main` requires the checks in `ci.yml` by name, so a pull request can't merge when a job was renamed or skipped by a path filter.
+- The same version number means about the same features in every language, at least for major versions. A new language's first release takes the current version of the others.
 - Release tags carry the language: `js-v1.2.3`. Tags up to `v0.8.0` are JavaScript releases from before that.
 - `prepare-release.yml` opens a release pull request, and merging it makes `release.yml` publish. npm only accepts releases from a workflow with that file name.
 - `release.yml` skips a version whose tag already exists, so never create a release tag by hand.

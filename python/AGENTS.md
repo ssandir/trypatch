@@ -39,6 +39,28 @@ uv run python scripts/build_docs.py
 - `examples/*.py`: the code of the guides, which mypy checks and `tests/test_examples.py` imports. A line `<<< ../examples/<file>.py#<region>` in a guide includes it.
 - `README.md` shows a copy of `examples/quick_start.py`, which a test compares. Its links are whole addresses, because PyPI shows it too.
 
+## Package
+
+`pyproject.toml` describes the package, and maturin builds it. The compiled part contains Rust libraries whose licenses have to come along, so a release needs `THIRD_PARTY_LICENSES.txt`. [`cargo-about`](https://github.com/EmbarkStudios/cargo-about) writes it from `binding/about.toml`:
+
+```bash
+cargo install cargo-about --locked --features cli
+cd python/binding
+cargo about generate --locked --fail about.hbs -o ../THIRD_PARTY_LICENSES.txt
+```
+
+- maturin builds the package without the file too, and doesn't warn. The workflow makes the file first and passes it to every build.
+- `cargo about` fails on a license that isn't in `accepted`. Add only permissive ones, because trypatch is Apache-2.0.
+- `<year> <copyright holders>` or `<year> <owner>` in the file means that a library's own license text wasn't found, so it needs an entry in `about.toml`. The workflow checks for it.
+
+`python-packages.yml` builds the package for every platform and runs all tests on each one. It uses [`cibuildwheel`](https://cibuildwheel.pypa.io), whose settings are in `pyproject.toml`. With Docker, the Linux builds also run locally, from the root of a clean checkout, because the whole folder is copied into the container. This one is for Alpine only:
+
+```bash
+CIBW_SKIP="*-manylinux*" uv tool run cibuildwheel@4.4.0 python
+```
+
+A new platform goes into the workflow and into `targets` in `about.toml`. `cibuildwheel` adds libraries that a platform may lack to the package. `about.hbs` lists those by hand, with their version, so check it after an update of `cibuildwheel`: `tests/test_package.py` only notices a new library.
+
 ## Testing
 
 - `tests/test_shared_cases.py` runs [`../spec/`](../spec/README.md) for every service, for sync functions and for async ones on asyncio and on Trio.
