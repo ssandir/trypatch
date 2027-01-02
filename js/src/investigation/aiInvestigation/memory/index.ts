@@ -1,4 +1,3 @@
 export { InvestigationMemory } from './investigationMemory'
 export { validateMemoryOptions } from './memoryOptions'
-export type { InvestigationMemoryStore } from './entries'
-export type { InvestigationMemoryOptions } from './types'
+export type { InvestigationMemoryOptions, InvestigationMemoryStore } from './types'

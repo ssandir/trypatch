@@ -1,0 +1,17 @@
+[package]
+name = "trypatch-js-binding"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# Only for its `js` feature: flare-redact uses this version, which has no source of randomness in WebAssembly without it.
+getrandom = { version = "0.2.17", features = ["js"] }
+trypatch-core = { path = "../../core" }
+wasm-bindgen = "0.2.130"
+
+[lints]
+workspace = true

@@ -59,6 +59,7 @@
         "access": "public"
     },
     "scripts": {
+        "build:core": "node scripts/build-core.mjs",
         "build": "vite build",
         "build:dev": "vite build --watch",
         "test": "jest --passWithNoTests",
@@ -111,6 +112,7 @@
         "typescript-eslint": "^8.56.0",
         "vite": "^8.3.0",
         "vite-plugin-dts": "^5.1.0",
+        "wasm-pack": "^0.15.2",
         "zod": "^4.4.3"
     }
 }

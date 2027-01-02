@@ -5,6 +5,7 @@ Standalone TypeScript library (Node 22.12+) that wraps methods (as a decorator) 
 ```bash
 cd js
 npm install
+npm run build:core
 npm run build
 npm run type-check
 npm run test
@@ -18,6 +19,15 @@ npm --prefix js run <script>
 ```
 
 Consumers can depend on it via a `file:` reference in their `package.json`:
+
+## Core
+
+The library is moving onto the Rust core in [`../core/`](../core/AGENTS.md), which Python already uses. Until that's done, investigations still run on the TypeScript code described below, and only `src/core/` uses the core.
+
+- `binding/` is the Rust code that lets JavaScript call the core. It passes the core's JSON texts through and decides nothing itself.
+- `npm run build:core` compiles both to WebAssembly and writes the result to `src/core/generated/`, which isn't in git. Type-check and tests need it, so run it once after cloning, and again after a change in `binding/` or `../core/`, because nothing notices an outdated one.
+- It needs Rust through [rustup](https://rustup.rs), which installs the version and the WebAssembly target in `rust-toolchain.toml`.
+- `loadCore` returns the core's classes. An `Investigation` lives in WebAssembly memory, which JavaScript's garbage collector frees late or never, so call its `free()` when the investigation ends.
 
 ## Testing
 

@@ -1,4 +1,5 @@
-import { CelExpressionError, compileCelBuilder, convertToCelValue, type CelBuilderVariables, type CelCallVariables, type CompiledCelExpression } from '../cel'
+import { convertToCelValue } from '../../../core/convertToCelValue'
+import { CelExpressionError, compileCelBuilder, type CelBuilderVariables, type CelCallVariables, type CompiledCelExpression } from '../cel'
 import { parseOutcomePayload, parseProviderOutcome } from '../outcomeSchema'
 import { TEST_CEL_EXPRESSION_TOOL_NAME } from '../tools/builtin'
 import type { BuilderSource } from './builderSchema'

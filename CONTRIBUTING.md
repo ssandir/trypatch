@@ -4,15 +4,16 @@ Bug reports, fixes and improvements are welcome. For anything bigger than a smal
 
 ## Setup
 
-Requires Node 22.12+.
+Requires Node 22.12+ and [Rust](https://rustup.rs).
 
 ```bash
 cd js
 npm install
+npm run build:core
 npm run e2e:setup
 ```
 
-`npm install` also installs a pre-commit hook that lints the staged files and type-checks the project. `npm run e2e:setup` builds the library and installs it into `js/e2e/`, which `npm run lint` needs. It makes no provider calls.
+`npm install` also installs a pre-commit hook that lints the staged files and type-checks the project. `npm run build:core` compiles the Rust core, which takes a few minutes the first time; run it again after a change in `core/` or `js/binding/`. `npm run e2e:setup` builds the library and installs it into `js/e2e/`, which `npm run lint` needs. It makes no provider calls.
 
 ## Checks
 

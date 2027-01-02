@@ -1,3 +1,2 @@
 export { MemoryEntries } from './memoryEntries'
-export { InProcessMemoryStore } from './memoryStore'
-export type { EntryFailure, FailedEntry, InvestigationMemoryStore, MemoryEntry } from './types'
+export type { EntryFailure, FailedEntry, MemoryEntry } from './types'

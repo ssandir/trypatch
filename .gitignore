@@ -18,6 +18,9 @@ __pycache__/
 # Generated for a release, see python/AGENTS.md
 python/THIRD_PARTY_LICENSES.txt
 
+# The compiled core for JavaScript, from `npm run build:core`
+js/src/core/generated/
+
 # Testing
 coverage/
 .nyc_output/

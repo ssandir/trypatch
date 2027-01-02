@@ -1,5 +1,5 @@
 import { TrypatchConfigError } from '../../../errors'
-import { InProcessMemoryStore } from './entries'
+import { InProcessMemoryStore } from './memoryStore'
 import type { InvestigationMemoryOptions, MemoryOptionsWithDefaults } from './types'
 
 // The learning investigation plus two agreeing confirmations, so one wrong investigation can't be reused for every matching call.

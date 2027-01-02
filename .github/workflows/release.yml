@@ -57,7 +57,7 @@ jobs:
     needs: check
     if: needs.check.outputs.js
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: js
@@ -68,7 +68,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
+      # Installs the version in rust-toolchain.toml.
+      - run: rustup toolchain install
       - run: npm ci
+      - run: npm run build:core
       - run: npm run build
       - run: npm test
       - run: npm pack

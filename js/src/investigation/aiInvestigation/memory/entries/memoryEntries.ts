@@ -3,7 +3,8 @@ import type { Logger } from '../../../../logger'
 import type { CelCallVariables } from '../../cel'
 import { filterMatchingEntries, findMatchingEntry } from './entryMatching'
 import { CompiledExpressionCache, parseStoredEntries, stringifyStoredEntries } from './storedEntries'
-import type { EntryFailure, FailedEntry, InvestigationMemoryStore, MemoryEntry, NamespaceEntries } from './types'
+import type { InvestigationMemoryStore } from '../types'
+import type { EntryFailure, FailedEntry, MemoryEntry, NamespaceEntries } from './types'
 
 const STORE_KEY_PREFIX = 'trypatch:memory:'
 
