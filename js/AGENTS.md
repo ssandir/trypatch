@@ -34,6 +34,10 @@ Investigations run on the Rust core in [`../core/`](../core/AGENTS.md), which de
 - Memory's expressions read the failed call as data (`convertToCelValue`), which never runs getters. It's limited in depth and size, because the core refuses JSON nested too deep, and objects that list each other could become millions of values.
 - `src/test/scriptedMcpServer.ts` plays an MCP server through a server's `fetch` option, so tests use the real MCP client.
 
+## Licenses
+
+The compiled core contains Rust libraries whose licenses have to come along in the package, so a release needs `THIRD_PARTY_LICENSES.txt`. `js-licenses.yml` writes it from `binding/about.toml`, with the same commands as for [Python](../python/AGENTS.md#package), whose rules apply here too. A library that needs an entry in one `about.toml` usually needs it in both, because both contain the core.
+
 ## Testing
 
 `@ai-sdk/mcp` and p-queue are ESM-only; `jest.config.cjs` lists them among the ESM dependencies that get compiled for Jest. p-queue runs tasks through microtasks, so tests with fake timers keep `queueMicrotask` and `nextTick` real. Tests run the real core and only play the provider: `src/test/scriptedProvider.ts` writes the replies in each provider's format, and `mockOutcomeFromProvider` does it through the global `fetch`. `sharedCases.spec.ts` runs the cases in [`../spec/`](../spec/README.md) with every provider. What the core decides is tested there or in `../core/`, so tests here cover what the library does with it.

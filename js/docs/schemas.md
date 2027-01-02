@@ -12,6 +12,7 @@ title: Schemas
 - Every schema is sent to the AI as JSON Schema, so Zod types JSON Schema can't represent, like `.transform()`, aren't supported.
 - JSON Schemas can be draft-07, or draft 2020-12 with `$schema` set to it.
 - `format`s such as `email` are validated.
+- Only the `parameters` of investigation tools can refer to themselves. Any other recursive schema throws {@link TrypatchConfigError}.
 - Unknown keywords, including OpenAPI's `example` and `nullable`, are rejected.
 - Tool `parameters` must describe an object, since providers require object input.
 

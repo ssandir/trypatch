@@ -275,7 +275,7 @@ void describe('claude investigation with memory of a transient carrier failure',
         assert.ok(waitCalls.length > 0, `the first investigation should have called ${WAIT_TOOL_NAME}`)
 
         assert.ok(exchanges.length > 0 && exchanges.every(exchange => exchange.url.includes('/v1/messages')))
-        assert.ok(requestBodies[0]?.includes('Method: getQuote'), 'the wrapped function\'s name should reach the prompt')
+        assert.ok(requestBodies[0]?.includes('TypeScript function: getQuote'), 'the wrapped function\'s name should reach the prompt')
         assert.ok(requestBodies[0]?.includes(WAIT_TOOL_NAME), 'the built-in wait tool should be offered by default')
         assert.ok(requestBodies[0]?.includes('retry-after'), 'the Retry-After header should reach the prompt')
         assert.ok(requestBodies[0]?.includes('Memory expressions are CEL'), 'the first investigation should be asked for a matcher and builder')

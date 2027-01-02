@@ -22,7 +22,7 @@ A failure that hits many calls at once, such as an upstream outage, starts an in
 
 - **Wait (the default) when nobody waits on the call live:** scrapers, queue consumers, scheduled jobs. A recovered value later beats a failure now, and a burst stays within your provider's rate limits instead of being dropped. Set `maxWaitMs` or `timeoutMs` so calls don't pile up during a long outage.
 - **Skip when a caller waits on the method**, such as an HTTP request: its original error right away beats a recovered value after the queue.
-- **With [memory](./memory.md)**, a call that waited checks memory again once it gets a slot, so it can reuse or confirm what another call learned meanwhile. Calls queued behind the first investigation of a new failure may still investigate it again, since memory stores the failure only once that investigation's outcome is applied.
+- **With [memory](./memory.md)**, a call that waited checks memory again once it gets a slot, so it can reuse or confirm what another call learned meanwhile.
 
 ## Your own limiter
 

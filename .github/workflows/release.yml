@@ -52,9 +52,15 @@ jobs:
             echo "npm-tag=latest-${GITHUB_REF_NAME%%.*}" >> "$GITHUB_OUTPUT"
           fi
 
+  js-licenses:
+    name: JavaScript licenses
+    needs: check
+    if: needs.check.outputs.js
+    uses: ./.github/workflows/js-licenses.yml
+
   js-package:
     name: Build and test for npm
-    needs: check
+    needs: [check, js-licenses]
     if: needs.check.outputs.js
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -74,6 +80,11 @@ jobs:
       - run: npm run build:core
       - run: npm run build
       - run: npm test
+      # npm packs without the file too, and doesn't warn.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: js-third-party-licenses
+          path: js
       - run: npm pack
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -1,0 +1,42 @@
+# In order of preference. Apache-2.0 is first because it doesn't ask for each author's copyright line, which many
+# libraries that also offer MIT don't ship.
+accepted = ["Apache-2.0", "MIT", "BSD-3-Clause", "MIT-0", "Unicode-3.0", "Zlib"]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+targets = ["wasm32-unknown-unknown"]
+
+[private]
+ignore = true
+
+# cargo-about doesn't recognize the license files of these libraries, or they don't ship one. Without an entry here, it
+# writes a standard text without the authors' names.
+
+[antlr4rust.clarify]
+license = "BSD-3-Clause"
+[[antlr4rust.clarify.files]]
+path = "LICENSE.txt"
+checksum = "3e1f197b6b221b918470078665608303aeebb27c1f54cd8241873b35f3affa62"
+
+[async-stream.clarify]
+license = "MIT"
+[[async-stream.clarify.files]]
+path = "LICENSE"
+checksum = "157d381f6304eba77459fc10dfb5b1b22fc0d04e384a32865f32d8e67a34c0eb"
+
+[async-stream-impl.clarify]
+license = "MIT"
+[[async-stream-impl.clarify.files]]
+path = "LICENSE"
+checksum = "157d381f6304eba77459fc10dfb5b1b22fc0d04e384a32865f32d8e67a34c0eb"
+
+[cel.clarify]
+license = "MIT"
+[[cel.clarify.git]]
+path = "LICENSE"
+checksum = "87dd66ad9efb705e70f28a2f9efe4cfaca69073d9ce1447bdece366471c4664f"
+
+[rig-http.clarify]
+license = "MIT"
+[[rig-http.clarify.git]]
+path = "LICENSE"
+checksum = "42cf0f78132fe1de338cbff947bf5b9f7d2d8a377cb827c9df9e90b4b9499ef7"
