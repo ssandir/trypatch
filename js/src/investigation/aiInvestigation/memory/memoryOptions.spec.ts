@@ -1,4 +1,4 @@
-import type { InvestigationMemoryStore } from './entries'
+import type { InvestigationMemoryStore } from './types'
 import { validateMemoryOptions } from './memoryOptions'
 import type { InvestigationMemoryOptions } from './types'
 

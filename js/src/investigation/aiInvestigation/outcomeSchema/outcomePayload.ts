@@ -5,7 +5,7 @@ import { parseToolInput } from '../tools/tool'
 import type { InvestigationOutcome, OutcomePayloadSchemas, ParsedOutcomePayload } from './types'
 
 /**
- * Parses an outcome's payload with the method's own schemas, which the envelope leaves out, without running a result
+ * Parses an outcome's payload with the method's own schemas, which the core doesn't check, without running a result
  * tool; throws when it doesn't fit.
  */
 export function parseOutcomePayload<S extends Schema, ResultToolLike extends Pick<ResultTool, 'name' | 'parameters'>> (

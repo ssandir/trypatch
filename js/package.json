@@ -11,7 +11,6 @@
         "fallback",
         "ai",
         "llm",
-        "ai-sdk",
         "openai",
         "claude",
         "mcp",
@@ -53,12 +52,14 @@
         }
     },
     "files": [
-        "dist"
+        "dist",
+        "THIRD_PARTY_LICENSES.txt"
     ],
     "publishConfig": {
         "access": "public"
     },
     "scripts": {
+        "build:core": "node scripts/build-core.mjs",
         "build": "vite build",
         "build:dev": "vite build --watch",
         "test": "jest --passWithNoTests",
@@ -73,16 +74,9 @@
         "docs:md": "typedoc"
     },
     "dependencies": {
-        "@ai-sdk/anthropic": "^4.0.70",
         "@ai-sdk/mcp": "^2.0.64",
-        "@ai-sdk/openai": "^4.0.83",
-        "@ai-sdk/openai-compatible": "^3.0.61",
-        "@marcbachmann/cel-js": "^8.0.0",
-        "ai": "^7.0.124",
         "ajv": "^8.17.1",
         "ajv-formats": "^3.0.1",
-        "devalue": "^6.0.4",
-        "flare-redact": "^1.6.1",
         "json-schema-to-ts": "^3.1.1",
         "p-queue": "^10.0.0"
     },
@@ -111,6 +105,7 @@
         "typescript-eslint": "^8.56.0",
         "vite": "^8.3.0",
         "vite-plugin-dts": "^5.1.0",
+        "wasm-pack": "^0.15.2",
         "zod": "^4.4.3"
     }
 }

@@ -44,6 +44,8 @@ export type {
     InvestigationTool,
     LegacyMethodDecorator,
     OutcomeSource,
+    RedactConfig,
+    RedactPattern,
     ResolvedOutcome,
     ResultTool,
     Stage3MethodDecorator,
@@ -51,11 +53,6 @@ export type {
     TrypatchCustomOptions,
     TrypatchOptions,
 } from './types'
-/**
- * [flare-redact](https://www.npmjs.com/package/flare-redact) options for {@link AiInvestigationOptions.redactConfig}.
- * @group Options
- */
-export type { VaultOptions } from 'flare-redact'
 export type {
     ClaudeInvestigationConfig,
     InvestigationProviderConfig,

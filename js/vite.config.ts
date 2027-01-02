@@ -1,10 +1,24 @@
-import { defineConfig } from 'vite'
+import { readFileSync } from 'node:fs'
+import { defineConfig, type Plugin } from 'vite'
 import dts from 'vite-plugin-dts'
 import { dependencies, peerDependencies } from './package.json'
 
 // Bundling these would ship duplicate copies of what consumers already install, and
 // a bundled zod would not be the instance the consumer's schemas were built with.
 const externalPackages = [...Object.keys(dependencies), ...Object.keys(peerDependencies)]
+
+/** Keeps the core out of the bundles, which would each contain it, and again in their source maps. */
+function putCoreInOwnFile (): Plugin {
+    const fileName = 'compressedCore.cjs'
+    return {
+        name: 'put-core-in-own-file',
+        enforce: 'pre',
+        resolveId: source => source.endsWith(`/generated/${fileName}`) ? { id: `./${fileName}`, external: true } : null,
+        generateBundle () {
+            this.emitFile({ type: 'asset', fileName, source: readFileSync(`src/core/generated/${fileName}`) })
+        },
+    }
+}
 
 export default defineConfig({
     build: {
@@ -27,6 +41,7 @@ export default defineConfig({
         minify: false,
     },
     plugins: [
+        putCoreInOwnFile(),
         dts({
             include: ['src'],
             exclude: ['src/**/*.spec.ts', 'src/**/*.testTypes.ts', 'src/test'],

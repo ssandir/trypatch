@@ -1,8 +1,7 @@
 import { TrypatchFatalError } from './errors'
-import { validateAiInvestigationOptions } from './investigation/aiInvestigation/options/validateOptions'
+import { createInvestigate } from './investigation/createInvestigate'
 import { runInvestigation } from './investigation/runInvestigation'
 import { validateDeployContext } from './investigation/validateDeployContext'
-import { InvestigationMemory } from './investigation/aiInvestigation/memory'
 import { Logger } from './logger'
 import type { Schema } from './schema/types'
 import type {
@@ -27,9 +26,6 @@ export function trypatch<
 > (options: TrypatchOptions<ResultSchema, ToolContext>): LegacyMethodDecorator & Stage3MethodDecorator<ResultSchema> & FunctionWrapper<ResultSchema> {
     const logger = new Logger(options.logging)
     validateDeployContext(options.deployContext)
-    if ('aiInvestigation' in options) {
-        validateAiInvestigationOptions(options.aiInvestigation)
-    }
 
     // The two decorator dialects and a plain function call pass different argument shapes, so we detect which at runtime.
     // The return type intersects all three so `tsc` accepts each, under either `experimentalDecorators` setting.
@@ -133,8 +129,7 @@ function wrapMethod<S extends Schema, C> (
     logger: Logger,
     methodDescriptor: MethodDescriptor,
 ): AnyMethod {
-    const memoryOptions = options.aiInvestigation?.memory
-    const memory = memoryOptions ? new InvestigationMemory(memoryOptions, logger) : undefined
+    const investigate = createInvestigate(options, logger)
 
     // An async function rather than a promise chain, so the method body runs at call time like an undecorated method.
     return async function trypatchedMethod (this: unknown, ...args: unknown[]): Promise<unknown> {
@@ -148,12 +143,12 @@ function wrapMethod<S extends Schema, C> (
             return await runInvestigation(
                 error,
                 options,
+                investigate,
                 logger,
                 methodDescriptor,
                 this,
                 args,
                 { startedAt, durationMs: Math.round(performance.now() - start) },
-                memory,
             )
         }
     }

@@ -10,7 +10,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
 export default defineConfig(
   {
-    ignores: ['dist/**', 'node_modules/**', 'vite.config.ts', 'jest.config.cjs', 'eslint.config.ts'],
+    ignores: ['dist/**', 'src/core/generated/**', 'node_modules/**', 'vite.config.ts', 'jest.config.cjs', 'eslint.config.ts'],
   },
   eslint.configs.recommended,
   {
@@ -50,6 +50,8 @@ export default defineConfig(
     },
     rules: {
       '@typescript-eslint/no-unsafe-assignment': 'off',
+      // Also counts helpers such as `expectCaseToHold`.
+      'jest/expect-expect': ['warn', { assertFunctionNames: ['expect*'] }],
       'jest/require-top-level-describe': ['error', { maxNumberOfTopLevelDescribes: 1 }],
     },
   },

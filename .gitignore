@@ -15,8 +15,12 @@ __pycache__/
 # The compiled core, which `uv run` puts next to the Python code
 *.so
 *.pyd
-# Generated for a release, see python/AGENTS.md
+# Generated for a release, see python/AGENTS.md and js/AGENTS.md
 python/THIRD_PARTY_LICENSES.txt
+js/THIRD_PARTY_LICENSES.txt
+
+# The compiled core for JavaScript, from `npm run build:core`
+js/src/core/generated/
 
 # Testing
 coverage/

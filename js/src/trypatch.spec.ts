@@ -5,10 +5,8 @@ import { TrypatchFatalError } from './errors'
 import { defineTool } from './investigation/aiInvestigation/tools'
 import type { InvestigationContext, TrypatchOptions } from './types'
 import { mockMethodDecoratorContext } from './test/mockMethodDecoratorContext'
-import { mockLanguageModel, mockOutcomeTurn, promptText } from './test/mockLanguageModel'
-import { createLanguageModel } from './investigation/aiInvestigation/providers/languageModel/createLanguageModel'
-
-jest.mock('./investigation/aiInvestigation/providers/languageModel/createLanguageModel')
+import { mockOutcomeFromProvider } from './test/mockOutcomeFromProvider'
+import { scriptedProvider } from './test/scriptedProvider'
 
 describe('trypatch', () => {
     type Product = {
@@ -41,10 +39,8 @@ describe('trypatch', () => {
         })
     }
 
-    function mockInvestigationResponse (result: Product): ReturnType<typeof mockLanguageModel> {
-        const model = mockLanguageModel(mockOutcomeTurn({ type: 'result', explanation: 'test explanation', result }))
-        jest.mocked(createLanguageModel).mockReturnValue(model)
-        return model
+    function mockInvestigationResponse (result: Product): { requestBodies: string[] } {
+        return mockOutcomeFromProvider({ type: 'result', explanation: 'test explanation', result })
     }
 
     describe('trypatch called directly on a method', () => {
@@ -211,8 +207,12 @@ describe('trypatch', () => {
                 .toThrow('trypatch can only wrap functions and methods')
         })
 
+        function decorateWith (options: TrypatchOptions<any, any>): void {
+            trypatch(options)(() => Promise.resolve())
+        }
+
         it('should throw when created with AI options that would fail every investigation', () => {
-            expect(() => trypatch({
+            expect(() => decorateWith({
                 aiInvestigation: {
                     resultSchema: z.object({ count: z.string().transform(Number) }),
                     investigationProvider,
@@ -221,16 +221,16 @@ describe('trypatch', () => {
         })
 
         it.each([0, 1.5])('should throw when created with memory.confirmationsRequired %s', (confirmationsRequired) => {
-            expect(() => trypatch({
+            expect(() => decorateWith({
                 aiInvestigation: { investigationProvider, memory: { confirmationsRequired } },
             })).toThrow('aiInvestigation.memory.confirmationsRequired must be an integer of at least 1')
         })
 
         it('should throw when customErrors entries have an empty or shared name', () => {
-            expect(() => trypatch({
+            expect(() => decorateWith({
                 aiInvestigation: { investigationProvider, customErrors: [{ name: ' ', errorConstructor: class extends Error {} }] },
-            })).toThrow('Every aiInvestigation.customErrors entry needs a non-empty name')
-            expect(() => trypatch({
+            })).toThrow('Every custom error needs a non-empty name')
+            expect(() => decorateWith({
                 aiInvestigation: {
                     investigationProvider,
                     customErrors: [
@@ -238,22 +238,41 @@ describe('trypatch', () => {
                         { name: 'RateLimited', errorConstructor: class extends Error {} },
                     ],
                 },
-            })).toThrow('aiInvestigation.customErrors has more than one entry named RateLimited')
+            })).toThrow('More than one custom error is named RateLimited')
         })
 
         it('should throw when created with a JSON Schema that doesn\'t compile', () => {
             // A schema loaded at runtime, which the JSONSchema type can't check.
             const invalidSchema = { type: 'object', properties: { reason: { type: 'strnig' } } } as unknown as JSONSchema
 
-            expect(() => trypatch({
+            expect(() => decorateWith({
                 aiInvestigation: { resultSchema: invalidSchema, investigationProvider },
             })).toThrow('resultSchema is not a valid JSON Schema')
-            expect(() => trypatch({
+            expect(() => decorateWith({
                 aiInvestigation: {
                     investigationProvider,
                     customErrors: [{ name: 'RetryableError', errorConstructor: class RetryableError extends Error {}, errorParameterSchema: invalidSchema }],
                 },
             })).toThrow('customErrors entry RetryableError errorParameterSchema is not a valid JSON Schema')
+        })
+    })
+
+    describe('memory without a store', () => {
+        it('should be kept for each decorated function on its own, also when they share options', async () => {
+            const memory = { matcher: 'true', builder: { steps: [], outcomeExpression: '{"type": "result", "result": {"inStock": true}}' } }
+            const answer = { outcome: { type: 'result', explanation: 'test explanation', result: { inStock: true } }, memory }
+            const { config, requestBodies } = scriptedProvider('openai', [{ answer }, { answer }])
+            const withRecovery = trypatch({
+                aiInvestigation: { resultSchema: z.object({ inStock: z.boolean() }), investigationProvider: config, memory: { confirmationsRequired: 1 } },
+            })
+            const getProduct = withRecovery((): Promise<Product> => Promise.reject(new Error('failed')))
+            const getOffer = withRecovery((): Promise<Product> => Promise.reject(new Error('failed')))
+
+            await getProduct()
+            await getProduct()
+            expect(requestBodies).toHaveLength(1)
+            await getOffer()
+            expect(requestBodies).toHaveLength(2)
         })
     })
 
@@ -475,10 +494,10 @@ describe('trypatch', () => {
                 }
             }
 
-            const model = mockInvestigationResponse({ inStock: false })
+            const { requestBodies } = mockInvestigationResponse({ inStock: false })
 
             await expect(new InventoryService().checkStock('sku-1')).resolves.toEqual({ inStock: false })
-            expect(promptText(model.doGenerateCalls[0], 'user')).toContain('eu-central-warehouse')
+            expect(requestBodies[0]).toContain('eu-central-warehouse')
         })
 
         it('should resolve the signal per call from the call arguments for instance and static methods', async () => {
@@ -610,7 +629,7 @@ describe('trypatch', () => {
                 },
             } satisfies TrypatchOptions<typeof resultSchema, ServiceToolContext>
 
-            const model = mockInvestigationResponse({ inStock: false })
+            const { requestBodies } = mockInvestigationResponse({ inStock: false })
 
             class AiInvestigateService {
                 @trypatch(aiOptions)
@@ -630,7 +649,8 @@ describe('trypatch', () => {
                 source: 'investigation',
             })
 
-            expect(model.doGenerateCalls[0]?.tools?.map(tool => tool.name)).toEqual([
+            const { tools } = JSON.parse(requestBodies[0]!) as { tools: { name: string }[] }
+            expect(tools.map(({ name }) => name)).toEqual([
                 'trypatch_builtin_wait',
                 'trypatch_builtin_read_call_context',
                 'trypatch_builtin_decode',

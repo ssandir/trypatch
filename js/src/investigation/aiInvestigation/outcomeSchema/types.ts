@@ -1,38 +1,19 @@
 import type { Schema, SchemaInfer } from '../../../schema/types'
 import type { CustomErrorDefinition, OutcomeSource, ResultTool } from '../../../types'
-import type {
-    InvestigationCannotDetermineOutcome,
-    InvestigationErrorOutcome,
-    InvestigationExplicitResultOutcome,
-    InvestigationNoApplicableOutcome,
-    InvestigationResultToolOutcome,
-    InvestigationUncertainOutcome,
-} from './outcomeVariants'
 
-export type OutcomeSchemaOptions<C> = {
-    resultSchema?: Schema
-    customErrors?: CustomErrorDefinition[] | undefined
-    resultTools?: ResultTool<Schema, C>[] | undefined
-    allowDirectResultCreation?: boolean | undefined
-    allowCannotDetermine?: boolean | undefined
-    allowUncertainResult?: boolean | undefined
-    allowNoApplicableOutcome?: boolean | undefined
+type OutcomeWithoutResult = {
+    type: 'cannotDetermine' | 'uncertain' | 'noApplicableOutcome'
+    explanation: string
+    reason: string
 }
 
-/**
- * Discriminated union an investigation provider's structured output must match:
- * a thrown {@link CustomErrorDefinition}, a call into a {@link ResultTool}, an explicit
- * result matching `resultSchema`, or a report that no proper result is available (`cannotDetermine`,
- * `uncertain`, `noApplicableOutcome`). Each branch is only present in
- * {@link buildOutcomeSchema}'s output when the matching option is configured.
- */
+/** What the AI answered, as the core passes it on. Its payload isn't checked with the consumer's schemas yet. */
 export type InvestigationOutcome
-    = | InvestigationErrorOutcome
-        | InvestigationResultToolOutcome
-        | InvestigationExplicitResultOutcome
-        | InvestigationCannotDetermineOutcome
-        | InvestigationUncertainOutcome
-        | InvestigationNoApplicableOutcome
+    = | { type: 'error', explanation: string, error: string, errorSchema: unknown }
+        | { type: 'resultTool', explanation: string, toolName: string, input: Record<string, unknown> }
+        /** Without a `resultSchema`, `result` is a string of JSON. */
+        | { type: 'result', explanation: string, result: unknown }
+        | OutcomeWithoutResult
 
 export type SourcedOutcome = {
     outcome: InvestigationOutcome
@@ -51,6 +32,4 @@ export type ParsedOutcomePayload<S extends Schema, ResultToolLike>
     = | { type: 'error', definition: CustomErrorDefinition, parameter: unknown }
         | { type: 'resultTool', tool: ResultToolLike, rawInput: unknown }
         | { type: 'result', result: SchemaInfer<S> }
-        | InvestigationCannotDetermineOutcome
-        | InvestigationUncertainOutcome
-        | InvestigationNoApplicableOutcome
+        | OutcomeWithoutResult

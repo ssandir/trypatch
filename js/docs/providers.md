@@ -24,7 +24,7 @@ title: Providers
 
 {@includeCode ../examples/providers.ts#openai-compatible}
 
-Set `supportsStructuredOutputs: true` if the endpoint enforces JSON Schema output. Without it, the AI is only asked for JSON, trypatch validates the outcome afterwards, and a warning is printed to the console on every investigation.
+Set `supportsStructuredOutputs: true` if the endpoint enforces JSON Schema output. Without it, the AI is only asked for JSON, and trypatch validates the outcome afterwards.
 
 ## Custom `fetch`
 

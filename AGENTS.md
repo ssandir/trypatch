@@ -5,7 +5,7 @@ Recovers failed function calls at runtime. Each language has its own folder with
 - [`js/`](js/AGENTS.md): the JavaScript and TypeScript library, `@ssandir/trypatch` on npm
 - [`python/`](python/AGENTS.md): the Python library, `trypatch` on PyPI
 
-[`core/`](core/AGENTS.md) is the Rust library that will make the decisions for all of them; only Python uses it so far. The root `Cargo.toml` joins it with the languages' bindings, so they all build with the versions in one `Cargo.lock`.
+[`core/`](core/AGENTS.md) is the Rust library that makes the decisions for all of them. The root `Cargo.toml` joins it with the languages' bindings, so they all build with the versions in one `Cargo.lock`.
 
 [`spec/`](spec/README.md) has the cases every language's library must pass.
 

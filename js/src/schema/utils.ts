@@ -16,7 +16,7 @@ function ajvFor (schema: JSONSchema): Ajv {
     return typeof schema === 'object' && schema.$schema?.includes('2020-12') ? ajv2020 : ajv
 }
 
-export function isZodSchema (value: unknown): value is $ZodType {
+function isZodSchema (value: unknown): value is $ZodType {
     return typeof value === 'object'
         && value !== null
         && '_zod' in value
@@ -48,7 +48,7 @@ export function createJsonSchemaValidator (
     } catch (error) {
         throw new TrypatchFatalError(`${label} is not a valid JSON Schema: ${error instanceof Error ? error.message : String(error)}`)
     }
-    // Ajv keeps every schema object it compiles and has no option to turn that off; outcome schemas are rebuilt per investigation.
+    // Ajv keeps every schema object it compiles and refuses a second one with the same `$id`.
     if (typeof schema === 'object') {
         schemaAjv.removeSchema(schema as AnySchema)
     }

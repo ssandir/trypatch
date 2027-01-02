@@ -40,7 +40,7 @@ stateDiagram-v2
 
 ## What memory sees
 
-- **The failed call as the investigation sees it:** `error`, `args`, `methodName`, `methodMetadata` and `timing`. `args` are the ones after {@linkcode InvestigationBehavior.sanitizeArgs | sanitizeArgs}.
+- **The failed call as the investigation sees it:** `error`, `args`, the method's name and `timing`. `args` are the ones after {@linkcode InvestigationBehavior.sanitizeArgs | sanitizeArgs}.
 - **Data properties only.** Errors and class instances become their own data properties (an error's `name`, `message` and `cause`, never its `stack`); getters and proxies aren't run.
 - **Remembered calls are stored.** Each entry keeps the call it was learned from and the calls its matcher wrongly accepted, and a failed entry the call it failed for. Use `sanitizeArgs` to keep values out of memory, as you would out of prompts.
 
@@ -54,6 +54,7 @@ By default each decorated method remembers in its own process, and memory is los
 - **A namespace is required.** {@linkcode InvestigationMemoryOptions.namespace | namespace} keeps each method's memory apart in a shared store. It's not derived from the class name, which can collide or change once your code is minified.
 - **One value per namespace.** Memory reads it on every failed call and rewrites it on every change, including at most once a minute per entry to record when its outcome was last used. Its size grows with what's remembered, so pick a store whose value limit fits (DynamoDB items, for example, max out at 400 KB).
 - **Last write wins.** Processes changing the same namespace at once can overwrite each other's change; memory relearns or reconfirms what's lost.
+- **A failing store ends the investigation**, and the method rethrows its original error. If it only fails after an outcome was used, trypatch logs a warning and the caller keeps that outcome.
 - **Unreadable values are replaced.** A value memory can't read (from a different trypatch version, or edited by hand) is logged as a warning and overwritten by the next change.
 
 ## Monitoring

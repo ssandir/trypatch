@@ -1,13 +1,5 @@
 import { TrypatchConfigError } from '../../../errors'
-import { InProcessMemoryStore } from './entries'
-import type { InvestigationMemoryOptions, MemoryOptionsWithDefaults } from './types'
-
-// The learning investigation plus two agreeing confirmations, so one wrong investigation can't be reused for every matching call.
-const DEFAULT_CONFIRMATIONS_REQUIRED = 3
-const DEFAULT_EXPRESSION_RETRIES = 1
-const DEFAULT_MAX_NON_MATCHING_CALLS = 5
-// The in-process store belongs to one decorated method, so there's nothing to keep apart.
-const IN_PROCESS_NAMESPACE = 'in-process'
+import type { InvestigationMemoryOptions } from './types'
 
 function assertIntegerAtLeast (value: number | undefined, minimum: number, option: string): void {
     if (value !== undefined && (!Number.isInteger(value) || value < minimum)) {
@@ -30,15 +22,5 @@ export function validateMemoryOptions (options: InvestigationMemoryOptions): voi
     // A shared store holds every decorated method's memory, and class names can collide or change once minified.
     if (typeof options.namespace !== 'string' || options.namespace === '') {
         throw new TrypatchConfigError('aiInvestigation.memory.namespace is required with a store')
-    }
-}
-
-export function fillMemoryOptionDefaults (options: InvestigationMemoryOptions): MemoryOptionsWithDefaults {
-    return {
-        confirmationsRequired: options.confirmationsRequired ?? DEFAULT_CONFIRMATIONS_REQUIRED,
-        expressionRetries: options.expressionRetries ?? DEFAULT_EXPRESSION_RETRIES,
-        maxNonMatchingCalls: options.maxNonMatchingCalls ?? DEFAULT_MAX_NON_MATCHING_CALLS,
-        store: options.store ?? new InProcessMemoryStore(),
-        namespace: options.namespace ?? IN_PROCESS_NAMESPACE,
     }
 }
