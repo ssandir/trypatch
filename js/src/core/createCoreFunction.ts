@@ -1,4 +1,5 @@
 import { TrypatchConfigError } from '../errors'
+import type { Tool } from '../investigation/aiInvestigation/tools'
 import { toJsonSchemaObject } from '../schema/utils'
 import type { Schema } from '../schema/types'
 import type { AiInvestigationOptions } from '../types'
@@ -18,7 +19,7 @@ export function createCoreFunction<S extends Schema, C> (options: AiInvestigatio
 
 /** Leaves out what the core rejects because it doesn't know it, such as `fetch`. */
 function convertToCoreOptions<S extends Schema, C> (options: AiInvestigationOptions<S, C>): unknown {
-    const { investigationBehavior = {}, customErrors = [], resultTools = [] } = options
+    const { investigationBehavior = {}, customErrors = [], investigationTools = [], mcpServers = [], resultTools = [] } = options
     return {
         investigationProvider: { ...options.investigationProvider, fetch: undefined },
         investigationBehavior: {
@@ -36,12 +37,20 @@ function convertToCoreOptions<S extends Schema, C> (options: AiInvestigationOpti
             description,
             errorParameterSchema: convertToJsonSchema(errorParameterSchema, `customErrors entry ${name} errorParameterSchema`),
         })),
-        resultTools: resultTools.map(({ name, description, parameters }) => ({
-            name,
-            description,
-            parameters: convertToJsonSchema(parameters, `Result tool ${name} parameters`),
-        })),
+        investigationTools: investigationTools.map(describeTool),
+        mcpServers: mcpServers.map(({ name, allowedTools }) => ({ name, allowedTools })),
+        resultTools: resultTools.map(describeTool),
+        memory: options.memory && {
+            namespace: options.memory.namespace,
+            confirmationsRequired: options.memory.confirmationsRequired,
+            expressionRetries: options.memory.expressionRetries,
+            maxNonMatchingCalls: options.memory.maxNonMatchingCalls,
+        },
     }
+}
+
+function describeTool ({ name, description, parameters }: Pick<Tool, 'name' | 'description' | 'parameters'>): unknown {
+    return { name, description, parameters: convertToJsonSchema(parameters, `Tool ${name} parameters`) }
 }
 
 function convertToJsonSchema (schema: Schema, label: string): unknown {

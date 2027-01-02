@@ -9,10 +9,12 @@ import { THROW_LOCATION, writeCompiledFileWithSourceMap } from '../../test/compi
 import { requestBody } from '../../test/fetch'
 import { mockCallTiming } from '../../test/mockCallTiming'
 import { mockMethodDescriptor } from '../../test/mockMethodDecoratorContext'
+import { scriptedMcpServer } from '../../test/scriptedMcpServer'
 import { scriptedProvider } from '../../test/scriptedProvider'
 import type { AiInvestigationOptions, InvestigationContext } from '../../types'
 import { buildInvestigationContext } from '../investigationContext'
 import { InvestigationLimiter, type InvestigationLimiterLike } from './limiter'
+import { InProcessMemoryStore } from './memory/memoryStore'
 import { runAiInvestigationOnCore } from './runAiInvestigationOnCore'
 import { defineTool } from './tools'
 
@@ -34,7 +36,7 @@ describe('runAiInvestigationOnCore', () => {
         { failedCall = ctx, signal }: { failedCall?: InvestigationContext, signal?: AbortSignal } = {},
     ): Promise<unknown> {
         const allOptions: AiInvestigationOptions = { resultSchema: z.number(), investigationProvider: { ...config, fetch }, ...options }
-        return await runAiInvestigationOnCore(failedCall, allOptions, createCoreFunction(allOptions), undefined, signal)
+        return await runAiInvestigationOnCore(failedCall, allOptions, createCoreFunction(allOptions), new InProcessMemoryStore(), undefined, signal)
     }
 
     describe('prompt', () => {
@@ -128,6 +130,78 @@ describe('runAiInvestigationOnCore', () => {
         })
     })
 
+    describe('tools', () => {
+        const LOGS = { name: 'logs', type: 'http', url: 'https://mcp.internal/logs' } as const
+
+        it('should let the AI call MCP tools, and close the connection when the investigation ends', async () => {
+            const queryLogs = jest.fn(() => ({ content: [{ type: 'text', text: 'price was renamed' }] }))
+            const logs = scriptedMcpServer([{ name: 'query', call: queryLogs }, { name: 'delete' }])
+            const { config: { fetch }, requestBodies } = scriptedProvider('claude', [
+                { toolCalls: [{ name: 'logs__query', input: { service: 'billing' } }] },
+                { answer: ANSWER },
+            ])
+
+            await expect(investigate({ fetch: fetch!, mcpServers: [{ ...LOGS, allowedTools: ['query'], fetch: logs.fetch }] })).resolves.toBe(5)
+
+            expect(queryLogs).toHaveBeenCalledWith({ service: 'billing' })
+            expect(requestBodies[0]).not.toContain('logs__delete')
+            expect(requestBodies[1]).toContain('price was renamed')
+            expect(logs.requests.at(-1)?.method).toBe('DELETE')
+        })
+
+        it('should close the MCP connections when the investigation fails', async () => {
+            const logs = scriptedMcpServer([{ name: 'query' }])
+
+            await expect(investigate({
+                fetch: () => Promise.resolve(new Response('denied', { status: 401 })),
+                mcpServers: [{ ...LOGS, fetch: logs.fetch }],
+            })).rejects.toThrow('denied')
+
+            expect(logs.requests.at(-1)?.method).toBe('DELETE')
+        })
+
+        it('should give read_call_context the sanitized arguments', async () => {
+            const { config: { fetch }, requestBodies } = scriptedProvider('claude', [
+                { toolCalls: [{ name: 'trypatch_builtin_read_call_context', input: { root: 'args', path: [] } }] },
+                { answer: ANSWER },
+            ])
+
+            await investigate({ fetch: fetch!, investigationBehavior: { prompt: 'Fix it.', sanitizeArgs: () => ['hidden-order'] } })
+
+            expect(requestBodies[1]).toContain('hidden-order')
+            expect(requestBodies[1]).not.toContain('order-1')
+        })
+    })
+
+    describe('memory', () => {
+        it('should give expressions real dates, and keep what it learned in the store it gets', async () => {
+            const memory = {
+                matcher: 'error.retryAt > timing.startedAt && args[0] == "order-1"',
+                builder: { steps: [], outcomeExpression: '{"type": "result", "result": 5}' },
+            }
+            const { config: investigationProvider, requestBodies } = scriptedProvider('claude', [{ answer: { ...ANSWER, memory } }])
+            const options: AiInvestigationOptions = { resultSchema: z.number(), investigationProvider, memory: { confirmationsRequired: 1 } }
+            const coreFunction = createCoreFunction(options)
+            const memoryStore = new InProcessMemoryStore()
+            const failedCall = { ...ctx, error: Object.assign(new Error('429'), { retryAt: new Date(ctx.timing.startedAt.getTime() + 1) }) }
+
+            await expect(runAiInvestigationOnCore(failedCall, options, coreFunction, memoryStore)).resolves.toBe(5)
+            await expect(runAiInvestigationOnCore(failedCall, options, coreFunction, memoryStore)).resolves.toBe(5)
+
+            expect(requestBodies).toHaveLength(1)
+        })
+
+        it.each(['get', 'set'] as const)('should fail the investigation with the store\'s error when its %s fails', async (failingFunction) => {
+            const store = new InProcessMemoryStore()
+            jest.spyOn(store, failingFunction).mockRejectedValue(new Error('connection lost'))
+            const answer = { ...ANSWER, memory: { matcher: 'true', builder: { steps: [], outcomeExpression: '{"type": "result", "result": 5}' } } }
+            const { config: investigationProvider } = scriptedProvider('claude', [{ answer }])
+            const options: AiInvestigationOptions = { resultSchema: z.number(), investigationProvider, memory: {} }
+
+            await expect(runAiInvestigationOnCore(ctx, options, createCoreFunction(options), store)).rejects.toThrow('connection lost')
+        })
+    })
+
     describe('aborted signal', () => {
         const reason = new Error('cancelled')
 
@@ -172,7 +246,7 @@ describe('runAiInvestigationOnCore', () => {
         const { config: investigationProvider } = scriptedProvider('claude', [{ answer: { outcome: { ...ANSWER.outcome, result: '{"inStock":true}' } } }])
         const options = { investigationProvider }
 
-        await expect(runAiInvestigationOnCore(ctx, options, createCoreFunction(options))).resolves.toEqual({ inStock: true })
+        await expect(runAiInvestigationOnCore(ctx, options, createCoreFunction(options), new InProcessMemoryStore())).resolves.toEqual({ inStock: true })
     })
 
     it('should reject options no investigation could work with', () => {

@@ -1,6 +1,8 @@
+import { z } from 'zod/v4'
 import { createCoreFunction } from './core/createCoreFunction'
 import { TrypatchFatalError } from './errors'
 import { CompiledExpressionCache, parseStoredEntries } from './investigation/aiInvestigation/memory/entries/storedEntries'
+import { InProcessMemoryStore } from './investigation/aiInvestigation/memory/memoryStore'
 import type * as RunAiInvestigationModule from './investigation/aiInvestigation/runAiInvestigation'
 import { runAiInvestigationOnCore } from './investigation/aiInvestigation/runAiInvestigationOnCore'
 import { defineTool, type Tool } from './investigation/aiInvestigation/tools'
@@ -16,8 +18,9 @@ jest.mock('./investigation/aiInvestigation/runAiInvestigation', () => {
     return {
         runAiInvestigation: async (...args: Parameters<typeof runAiInvestigation>): Promise<unknown> => {
             const [ctx, options, logger, signal] = args
+            const memoryStore = options.memory?.store ?? new InProcessMemoryStore()
             return mockRunsOnCore
-                ? await runAiInvestigationOnCore(ctx, options, createCoreFunction(options), logger, signal)
+                ? await runAiInvestigationOnCore(ctx, options, createCoreFunction(options), memoryStore, logger, signal)
                 : await runAiInvestigation(...args)
         },
     }
@@ -39,6 +42,12 @@ class HttpError extends Error {
 class ToolFailure extends Error {
     override readonly name = 'ToolFailure'
 }
+
+const coreExpressionsSchema = z.object({ matcher: z.string(), builder: z.record(z.string(), z.unknown()) })
+const coreMemorySchema = z.object({
+    entries: z.array(coreExpressionsSchema.extend({ confirmations: z.number(), nonMatchingCalls: z.array(z.unknown()) })),
+    failedEntries: z.array(coreExpressionsSchema.extend({ failure: z.object({ type: z.enum(['builderFailed', 'resultToolFailed']) }) })),
+})
 
 describe('shared cases', () => {
     const decoratedFunction = readDecoratedFunction()
@@ -67,8 +76,17 @@ describe('shared cases', () => {
         return result.returns
     }
 
+    function describeMemoryStoredByCore (storedValue: string): SharedCase['expected']['memory'] {
+        const { entries, failedEntries } = coreMemorySchema.parse(JSON.parse(storedValue))
+        return {
+            entries: entries.map(({ nonMatchingCalls, ...entry }) => ({ ...entry, nonMatchingCalls: nonMatchingCalls.length })),
+            failedEntries: failedEntries.map(({ failure, ...entry }) => ({ ...entry, failure: failure.type })),
+        }
+    }
+
     function describeStoredMemory (storedValue: string | undefined): SharedCase['expected']['memory'] {
         if (storedValue === undefined) return { entries: [], failedEntries: [] }
+        if (mockRunsOnCore) return describeMemoryStoredByCore(storedValue)
         const { entries, failedEntries } = parseStoredEntries(storedValue, new CompiledExpressionCache())
         return {
             entries: entries.map(({ matcher, builder, confirmations, nonMatchingCalls }) => ({
@@ -168,10 +186,6 @@ describe('shared cases', () => {
         })
     }
 
-    function usesToolsOrMemory ({ options, providerReplies }: SharedCase): boolean {
-        return options.memory !== undefined || providerReplies.some(reply => 'toolCalls' in reply)
-    }
-
     describe.each(['claude', 'openai', 'openai-compatible'] as const)('with %s', (provider) => {
         describe('without the core', () => {
             beforeEach(() => {
@@ -191,8 +205,7 @@ describe('shared cases', () => {
                 mockRunsOnCore = true
             })
 
-            // The library can't carry out the core's steps for tools and memory yet.
-            it.each(sharedCases.filter(sharedCase => !usesToolsOrMemory(sharedCase)))('$name', async (sharedCase) => {
+            it.each(sharedCases)('$name', async (sharedCase) => {
                 await expectCaseToHold(sharedCase, provider)
             })
         })
