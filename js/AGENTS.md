@@ -22,12 +22,13 @@ Consumers can depend on it via a `file:` reference in their `package.json`:
 
 ## Core
 
-The library is moving onto the Rust core in [`../core/`](../core/AGENTS.md), which Python already uses. Until that's done, investigations still run on the TypeScript code described below, and only `src/core/` uses the core.
+The library is moving onto the Rust core in [`../core/`](../core/AGENTS.md), which Python already uses. Until that's done, consumers' investigations still run on the TypeScript code described below. `runAiInvestigationOnCore` is its replacement, which can't run tools or memory yet, so only tests call it: `sharedCases.spec.ts` runs the cases it can already pass both ways.
 
 - `binding/` is the Rust code that lets JavaScript call the core. It passes the core's JSON texts through and decides nothing itself.
 - `npm run build:core` compiles both to WebAssembly and writes the result to `src/core/generated/`, which isn't in git. Type-check and tests need it, so run it once after cloning, and again after a change in `binding/` or `../core/`, because nothing notices an outdated one.
 - It needs Rust through [rustup](https://rustup.rs), which installs the version and the WebAssembly target in `rust-toolchain.toml`.
 - `loadCore` returns the core's classes. An `Investigation` lives in WebAssembly memory, which JavaScript's garbage collector frees late or never, so call its `free()` when the investigation ends.
+- `runSteps` carries out the core's steps, and `core/src/steps/mod.rs` describes each one. The core asks for the limiter's slot and its release in separate steps, while a limiter only knows tasks, so `LimiterSlot` gives the limiter a task that ends with the release.
 
 ## Testing
 

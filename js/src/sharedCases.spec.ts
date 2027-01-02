@@ -1,13 +1,30 @@
+import { createCoreFunction } from './core/createCoreFunction'
 import { TrypatchFatalError } from './errors'
 import { CompiledExpressionCache, parseStoredEntries } from './investigation/aiInvestigation/memory/entries/storedEntries'
+import type * as RunAiInvestigationModule from './investigation/aiInvestigation/runAiInvestigation'
+import { runAiInvestigationOnCore } from './investigation/aiInvestigation/runAiInvestigationOnCore'
 import { defineTool, type Tool } from './investigation/aiInvestigation/tools'
 import { scriptedProvider, type ProviderName } from './test/scriptedProvider'
 import { readDecoratedFunction, readSharedCases, type ExpectedCallEnd, type SharedCase, type SharedCustomError, type SharedTool, type ToolResult } from './test/sharedCases'
 import { trypatch } from './trypatch'
 import type { CustomErrorDefinition, ResolvedOutcome } from './types'
 
-// Bugs in this library, not in the cases. `it.failing` fails once a bug is fixed; then remove its name here.
-const CASES_THIS_LIBRARY_FAILS = [
+// Until the library runs on the core, the cases run on both. This chooses which one answers the next case.
+let mockRunsOnCore = false
+jest.mock('./investigation/aiInvestigation/runAiInvestigation', () => {
+    const { runAiInvestigation } = jest.requireActual<typeof RunAiInvestigationModule>('./investigation/aiInvestigation/runAiInvestigation')
+    return {
+        runAiInvestigation: async (...args: Parameters<typeof runAiInvestigation>): Promise<unknown> => {
+            const [ctx, options, logger, signal] = args
+            return mockRunsOnCore
+                ? await runAiInvestigationOnCore(ctx, options, createCoreFunction(options), logger, signal)
+                : await runAiInvestigation(...args)
+        },
+    }
+})
+
+// Bugs in the code without the core, not in the cases. `it.failing` fails once a bug is fixed; then remove its name here.
+const CASES_FAILING_WITHOUT_CORE = [
     'stops after maxToolIterations tool rounds',
     'hides an email in a tool\'s error',
 ]
@@ -151,12 +168,33 @@ describe('shared cases', () => {
         })
     }
 
+    function usesToolsOrMemory ({ options, providerReplies }: SharedCase): boolean {
+        return options.memory !== undefined || providerReplies.some(reply => 'toolCalls' in reply)
+    }
+
     describe.each(['claude', 'openai', 'openai-compatible'] as const)('with %s', (provider) => {
-        for (const sharedCase of sharedCases) {
-            const itHolds = CASES_THIS_LIBRARY_FAILS.includes(sharedCase.name) ? it.failing : it
-            itHolds(sharedCase.name, async () => {
+        describe('without the core', () => {
+            beforeEach(() => {
+                mockRunsOnCore = false
+            })
+
+            for (const sharedCase of sharedCases) {
+                const itHolds = CASES_FAILING_WITHOUT_CORE.includes(sharedCase.name) ? it.failing : it
+                itHolds(sharedCase.name, async () => {
+                    await expectCaseToHold(sharedCase, provider)
+                })
+            }
+        })
+
+        describe('on the core', () => {
+            beforeEach(() => {
+                mockRunsOnCore = true
+            })
+
+            // The library can't carry out the core's steps for tools and memory yet.
+            it.each(sharedCases.filter(sharedCase => !usesToolsOrMemory(sharedCase)))('$name', async (sharedCase) => {
                 await expectCaseToHold(sharedCase, provider)
             })
-        }
+        })
     })
 })

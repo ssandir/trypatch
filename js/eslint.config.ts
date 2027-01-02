@@ -50,6 +50,8 @@ export default defineConfig(
     },
     rules: {
       '@typescript-eslint/no-unsafe-assignment': 'off',
+      // Also counts helpers such as `expectCaseToHold`.
+      'jest/expect-expect': ['warn', { assertFunctionNames: ['expect*'] }],
       'jest/require-top-level-describe': ['error', { maxNumberOfTopLevelDescribes: 1 }],
     },
   },
