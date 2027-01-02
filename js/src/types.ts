@@ -1,4 +1,3 @@
-import type { VaultOptions } from 'flare-redact'
 import type { LoggingOptions } from './logger'
 import type { Tool, ToolParameters } from './investigation/aiInvestigation/tools'
 import type { InvestigationProviderConfig } from './investigation/aiInvestigation/providers/types'
@@ -190,12 +189,11 @@ export type AiInvestigationOptions<
     /** Prompts, argument sanitization, and which built-in tools and outcomes the AI may use. */
     investigationBehavior?: InvestigationBehavior
     /**
-     * flare-redact vault options. Investigation prompts and tool output are always redacted reversibly
-     * before they reach the provider (flare-redact's default detectors: API keys, tokens, emails, card
-     * numbers, …), and placeholders are restored in the response and in tool input. Use this to add
-     * `terms` or tune detectors, or set it to `false` to send everything unredacted.
+     * What to redact besides API keys, tokens, emails, card numbers and similar, which prompts and tool output never
+     * show the provider by default. Placeholders are restored in the response and in tool input. `false` sends everything
+     * unredacted.
      */
-    redactConfig?: VaultOptions | false
+    redactConfig?: RedactConfig | false
     /** Context passed to {@link investigationTools} and {@link resultTools} execute handlers. */
     toolContext?: ToolContext
     /**
@@ -232,6 +230,41 @@ export type AiInvestigationOptions<
      * before the AI picks an outcome. If it throws, the decorated method rejects with its original error.
      */
     onAiInvestigationEnd?: (ctx: InvestigationContext, outcome: ResolvedOutcome<SchemaInfer<ResultSchema>>) => void | Promise<void>
+}
+
+/**
+ * What is hidden from the AI provider, on top of [flare-redact](https://crates.io/crates/flare-redact)'s default detectors.
+ * @group Options
+ */
+export type RedactConfig = {
+    /** Words to always hide. */
+    terms?: string[]
+    /**
+     * Whether {@link terms} have to match in upper and lower case.
+     * @defaultValue `false`
+     */
+    termsCaseSensitive?: boolean
+    /** Regular expressions for text to always hide. */
+    patterns?: RedactPattern[]
+    /** Values to never hide. */
+    allow?: string[]
+    /** More of flare-redact's detectors, by id or tag. */
+    enable?: string[]
+    /** Default detectors to turn off, by id or tag. */
+    disable?: string[]
+    /** The only detectors to use, by id or tag, instead of the default ones. */
+    only?: string[]
+}
+
+/**
+ * Hides text a regular expression finds.
+ * @group Options
+ */
+export type RedactPattern = {
+    /** The AI sees it in place of the text, such as `[FR_ORDER_ID_…]` for `order_id`. */
+    id: string
+    /** Uses only basic syntax, such as `[0-9]` instead of `\d`. */
+    pattern: string
 }
 
 /**

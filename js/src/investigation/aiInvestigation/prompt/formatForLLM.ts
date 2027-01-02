@@ -1,6 +1,6 @@
 import { inspect, type InspectOptions } from 'node:util'
 
-export const INSPECT_OPTIONS = {
+const INSPECT_OPTIONS = {
     // Deeper values stay reachable through the built-in read_call_context tool, so the prompt can stay small.
     depth: 4,
     maxArrayLength: 20,

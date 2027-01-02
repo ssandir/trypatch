@@ -1,220 +1,316 @@
-import { createMCPClient, type MCPClient } from '@ai-sdk/mcp'
-import { MockLanguageModelV4 } from 'ai/test'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { z } from 'zod/v4'
-import { TrypatchCannotDetermineError } from '../../errors'
+import { createCoreFunction } from '../../core/createCoreFunction'
+import { TrypatchConfigError, TrypatchLimitedError } from '../../errors'
 import { Logger } from '../../logger'
+import { THROW_LOCATION, writeCompiledFileWithSourceMap } from '../../test/compiledFileWithSourceMap'
+import { requestBody } from '../../test/fetch'
 import { mockCallTiming } from '../../test/mockCallTiming'
-import { mockLanguageModel, mockOutcomeTurn, promptText } from '../../test/mockLanguageModel'
 import { mockMethodDescriptor } from '../../test/mockMethodDecoratorContext'
+import { scriptedMcpServer } from '../../test/scriptedMcpServer'
+import { scriptedProvider } from '../../test/scriptedProvider'
+import type { AiInvestigationOptions, InvestigationContext } from '../../types'
 import { buildInvestigationContext } from '../investigationContext'
-import { createLanguageModel } from './providers/languageModel/createLanguageModel'
+import { InvestigationLimiter, type InvestigationLimiterLike } from './limiter'
+import { InProcessMemoryStore } from './memory/memoryStore'
 import { runAiInvestigation } from './runAiInvestigation'
 import { defineTool } from './tools'
 
-jest.mock('./providers/languageModel/createLanguageModel')
-jest.mock('@ai-sdk/mcp', () => ({ createMCPClient: jest.fn() }))
+jest.mock('node:timers/promises', () => ({ setTimeout: jest.fn(() => Promise.resolve()) }))
 
-function useOutcome (outcome: unknown): ReturnType<typeof mockLanguageModel> {
-    const model = mockLanguageModel(mockOutcomeTurn(outcome))
-    jest.mocked(createLanguageModel).mockReturnValue(model)
-    return model
-}
+const ANSWER = { outcome: { type: 'result', explanation: 'the service renamed price', result: 5 } }
 
 describe('runAiInvestigation', () => {
-    const investigationProvider = {
-        provider: 'openai',
-        apiKey: 'test-key',
-    } as const
+    const { config } = scriptedProvider('claude', Array.from({ length: 10 }, () => ({ answer: ANSWER })))
+    const fetchAnswer = jest.fn(config.fetch)
+    const ctx = buildInvestigationContext(new Error('boom'), mockMethodDescriptor('getPrice'), new (class Billing {})(), ['order-1'], mockCallTiming())
 
-    afterEach(() => {
-        jest.restoreAllMocks()
+    beforeEach(() => {
+        jest.clearAllMocks()
     })
 
-    it('should parse a JSON-encoded result when no resultSchema is given', async () => {
-        const ctx = buildInvestigationContext(new Error('boom'), mockMethodDescriptor(), undefined, [], mockCallTiming())
-        useOutcome({
-            type: 'result',
-            explanation: 'test explanation',
-            result: JSON.stringify({ inStock: true }),
+    async function investigate (
+        { fetch = fetchAnswer, ...options }: Partial<AiInvestigationOptions> & { fetch?: typeof globalThis.fetch } = {},
+        { failedCall = ctx, signal }: { failedCall?: InvestigationContext, signal?: AbortSignal } = {},
+    ): Promise<unknown> {
+        const allOptions: AiInvestigationOptions = { resultSchema: z.number(), investigationProvider: { ...config, fetch }, ...options }
+        return await runAiInvestigation(failedCall, allOptions, createCoreFunction(allOptions), new InProcessMemoryStore(), undefined, signal)
+    }
+
+    describe('prompt', () => {
+        function sentPrompt (): string {
+            const { messages } = requestBody(fetchAnswer) as { messages: unknown }
+            return JSON.stringify(messages)
+        }
+
+        it('should describe the failed call with the sanitized arguments', async () => {
+            const failedCall = { ...ctx, deployContext: { repository: 'https://github.com/acme/api', commit: 'abc123' } }
+
+            await investigate({ investigationBehavior: { sanitizeArgs: () => ['hidden-order'], allowMethodSource: true } }, { failedCall })
+
+            const prompt = sentPrompt()
+            expect(prompt).toContain('TypeScript method: Billing.getPrice')
+            expect(prompt).toContain('Repository: https://github.com/acme/api')
+            expect(prompt).toContain('Deployed commit: abc123')
+            expect(prompt).toContain('it may be compiled or minified')
+            expect(prompt).toContain(ctx.methodSource)
+            expect(prompt).toContain('hidden-order')
+            expect(prompt).not.toContain('order-1')
         })
 
-        const result = await runAiInvestigation(ctx, { investigationProvider })
+        it('should be the consumer\'s own one when set, which gets the sanitized arguments', async () => {
+            await investigate({ investigationBehavior: { sanitizeArgs: () => ['hidden-order'], prompt: ({ args }) => `Fix ${String(args[0])}` } })
 
-        expect(result).toEqual({ inStock: true })
-    })
+            expect(sentPrompt()).toContain('Fix hidden-order')
+            expect(sentPrompt()).not.toContain('Billing.getPrice')
+        })
 
-    it('should return a result for a Zod resultSchema with string formats', async () => {
-        const ctx = buildInvestigationContext(new Error('boom'), mockMethodDescriptor(), undefined, [], mockCallTiming())
-        const order = { email: 'buyer@example.com', id: '123e4567-e89b-12d3-a456-426614174000', placedAt: '2026-10-09T08:15:00Z' }
-        useOutcome({ type: 'result', explanation: 'test explanation', result: order })
+        it('should show and explain source map locations', async () => {
+            const appDirectory = await mkdtemp(path.join(tmpdir(), 'trypatch-core-prompt-'))
+            try {
+                const compiledFile = path.join(appDirectory, 'client.js')
+                await writeCompiledFileWithSourceMap(compiledFile, { mapSource: '../src/client.ts', sourceMap: 'file' })
+                const error = Object.assign(new Error('boom'), { stack: `Error: boom\n    at getProduct (${compiledFile}:${THROW_LOCATION.compiled})` })
 
-        await expect(runAiInvestigation(ctx, {
-            resultSchema: z.object({ email: z.email(), id: z.uuid(), placedAt: z.iso.datetime() }),
-            investigationProvider,
-        })).resolves.toEqual(order)
-    })
+                await investigate({}, { failedCall: { ...ctx, error } })
+            } finally {
+                await rm(appDirectory, { recursive: true, force: true })
+            }
 
-    it('should reject an outcome type the options leave out without calling onAiInvestigationEnd', async () => {
-        class RetryableError extends Error {}
-        const onAiInvestigationEnd = jest.fn()
-        useOutcome({ type: 'result', explanation: 'test explanation', result: JSON.stringify('ok') })
-        const ctx = buildInvestigationContext(new Error('boom'), mockMethodDescriptor(), undefined, [], mockCallTiming())
-
-        await expect(runAiInvestigation(ctx, {
-            investigationProvider,
-            investigationBehavior: { allowDirectResultCreation: false },
-            customErrors: [{ name: 'RetryableError', errorConstructor: RetryableError }],
-            onAiInvestigationEnd,
-        })).rejects.toThrow('Invalid investigation outcome')
-        expect(onAiInvestigationEnd).not.toHaveBeenCalled()
-    })
-
-    it('should log the outcome\'s explanation and pass the result to onAiInvestigationEnd', async () => {
-        const loggerLike = {
-            log: jest.fn(),
-            info: jest.fn(),
-            warn: jest.fn(),
-            error: jest.fn(),
-            debug: jest.fn(),
-        }
-        const onAiInvestigationEnd = jest.fn()
-        useOutcome({ type: 'result', explanation: 'upstream renamed price', result: 'ok' })
-        const ctx = buildInvestigationContext(new Error('boom'), mockMethodDescriptor(), new (class Billing {})(), [], mockCallTiming())
-
-        await runAiInvestigation(ctx, {
-            resultSchema: z.string(),
-            investigationProvider,
-            onAiInvestigationEnd,
-        }, new Logger({ logger: loggerLike, verbosity: 'high' }))
-
-        expect(loggerLike.info).toHaveBeenCalledWith('[ssandir/trypatch] Investigation of Billing.run ended with outcome result from investigation', 'upstream renamed price')
-        expect(onAiInvestigationEnd).toHaveBeenCalledWith(ctx, { type: 'result', result: 'ok', explanation: 'upstream renamed price', source: 'investigation' })
-    })
-
-    it('should log the explanation of an outcome that ends with an error', async () => {
-        const loggerLike = {
-            log: jest.fn(),
-            info: jest.fn(),
-            warn: jest.fn(),
-            error: jest.fn(),
-            debug: jest.fn(),
-        }
-        useOutcome({ type: 'cannotDetermine', explanation: 'the logs stop before the failure', reason: 'no identifiable cause' })
-        const ctx = buildInvestigationContext(new Error('boom'), mockMethodDescriptor(), new (class Billing {})(), [], mockCallTiming())
-
-        await expect(runAiInvestigation(ctx, {
-            investigationProvider,
-        }, new Logger({ logger: loggerLike, verbosity: 'high' }))).rejects.toThrow(TrypatchCannotDetermineError)
-        expect(loggerLike.info).toHaveBeenCalledWith(
-            '[ssandir/trypatch] Investigation of Billing.run ended with outcome error from investigation',
-            'the logs stop before the failure',
-        )
-    })
-
-    it('should pass an error outcome to onAiInvestigationEnd before throwing it', async () => {
-        class RetryableError extends Error {}
-        const onAiInvestigationEnd = jest.fn()
-        useOutcome({ type: 'error', explanation: 'upstream is rate limiting', error: 'RetryableError', errorSchema: {} })
-        const ctx = buildInvestigationContext(new Error('boom'), mockMethodDescriptor(), undefined, [], mockCallTiming())
-
-        await expect(runAiInvestigation(ctx, {
-            investigationProvider,
-            customErrors: [{ name: 'RetryableError', errorConstructor: RetryableError }],
-            onAiInvestigationEnd,
-        })).rejects.toThrow(RetryableError)
-        expect(onAiInvestigationEnd).toHaveBeenCalledWith(ctx, {
-            type: 'error',
-            error: expect.any(RetryableError),
-            explanation: 'upstream is rate limiting',
-            source: 'investigation',
+            expect(sentPrompt()).toContain(`[source map: ../src/client.ts:${THROW_LOCATION.original}]`)
+            expect(sentPrompt()).toContain('Find the file in the repository by the end of its path.')
         })
     })
 
-    it('should reject with the error onAiInvestigationEnd throws instead of returning the recovered value', async () => {
-        const hookError = new Error('value rejected')
-        useOutcome({ type: 'result', explanation: 'test explanation', result: 'ok' })
-        const ctx = buildInvestigationContext(new Error('boom'), mockMethodDescriptor(), undefined, [], mockCallTiming())
+    describe('limiter', () => {
+        it('should be held for the provider\'s answer, but not while the result tool runs', async () => {
+            const limiter = new InvestigationLimiter({ maxConcurrent: 1, waitForFreeSlot: false })
+            const isSlotFree = (): Promise<boolean> => limiter.run(() => Promise.resolve(true)).catch(() => false)
+            const wasSlotFree: Record<string, boolean> = {}
+            const { config: { fetch: fetchToolChoice } } = scriptedProvider('claude', [{ answer: { outcome: { type: 'resultTool', explanation: 'x', toolName: 'list_price', input: {} } } }])
 
-        await expect(runAiInvestigation(ctx, {
-            resultSchema: z.string(),
-            investigationProvider,
-            onAiInvestigationEnd: () => Promise.reject(hookError),
-        })).rejects.toBe(hookError)
+            await expect(investigate({
+                limiter,
+                fetch: async (...args) => {
+                    wasSlotFree['duringRequest'] = await isSlotFree()
+                    return await fetchToolChoice!(...args)
+                },
+                resultTools: [defineTool({
+                    name: 'list_price',
+                    description: 'Returns the list price.',
+                    execute: async () => {
+                        wasSlotFree['duringResultTool'] = await isSlotFree()
+                        return 7
+                    },
+                })],
+            })).resolves.toBe(7)
+
+            expect(wasSlotFree).toEqual({ duringRequest: false, duringResultTool: true })
+        })
+
+        it('should get its slot back when the investigation fails', async () => {
+            const limiter = new InvestigationLimiter({ maxConcurrent: 1, waitForFreeSlot: false })
+
+            await expect(investigate({ limiter, fetch: () => Promise.resolve(new Response('denied', { status: 401 })) })).rejects.toThrow('denied')
+
+            await expect(investigate({ limiter })).resolves.toBe(5)
+        })
+
+        it('should end the investigation without a request when it gives no slot', async () => {
+            const limitedError = new TrypatchLimitedError()
+
+            await expect(investigate({ limiter: { run: () => Promise.reject(limitedError) } })).rejects.toBe(limitedError)
+            // Breaks the limiter's contract, and the call would otherwise wait forever.
+            const limiterWithoutRun = { run: () => Promise.resolve() } as unknown as InvestigationLimiterLike
+            await expect(investigate({ limiter: limiterWithoutRun })).rejects.toThrow('The limiter neither ran the investigation nor said why')
+
+            expect(fetchAnswer).not.toHaveBeenCalled()
+        })
     })
 
-    it('should not call onAiInvestigationEnd once the caller aborted the investigation', async () => {
-        const controller = new AbortController()
+    describe('tools', () => {
+        const LOGS = { name: 'logs', type: 'http', url: 'https://mcp.internal/logs' } as const
+
+        it('should let the AI call MCP tools, and close the connection when the investigation ends', async () => {
+            const queryLogs = jest.fn(() => ({ content: [{ type: 'text', text: 'price was renamed' }] }))
+            const logs = scriptedMcpServer([{ name: 'query', call: queryLogs }, { name: 'delete' }])
+            const { config: { fetch }, requestBodies } = scriptedProvider('claude', [
+                { toolCalls: [{ name: 'logs__query', input: { service: 'billing' } }] },
+                { answer: ANSWER },
+            ])
+
+            await expect(investigate({ fetch: fetch!, mcpServers: [{ ...LOGS, allowedTools: ['query'], fetch: logs.fetch }] })).resolves.toBe(5)
+
+            expect(queryLogs).toHaveBeenCalledWith({ service: 'billing' })
+            expect(requestBodies[0]).not.toContain('logs__delete')
+            expect(requestBodies[1]).toContain('price was renamed')
+            expect(logs.requests.at(-1)?.method).toBe('DELETE')
+        })
+
+        it('should close the MCP connections when the investigation fails', async () => {
+            const logs = scriptedMcpServer([{ name: 'query' }])
+
+            await expect(investigate({
+                fetch: () => Promise.resolve(new Response('denied', { status: 401 })),
+                mcpServers: [{ ...LOGS, fetch: logs.fetch }],
+            })).rejects.toThrow('denied')
+
+            expect(logs.requests.at(-1)?.method).toBe('DELETE')
+        })
+
+        it('should give read_call_context the sanitized arguments', async () => {
+            const { config: { fetch }, requestBodies } = scriptedProvider('claude', [
+                { toolCalls: [{ name: 'trypatch_builtin_read_call_context', input: { root: 'args', path: [] } }] },
+                { answer: ANSWER },
+            ])
+
+            await investigate({ fetch: fetch!, investigationBehavior: { prompt: 'Fix it.', sanitizeArgs: () => ['hidden-order'] } })
+
+            expect(requestBodies[1]).toContain('hidden-order')
+            expect(requestBodies[1]).not.toContain('order-1')
+        })
+    })
+
+    describe('memory', () => {
+        it('should give expressions real dates, and keep what it learned in the store it gets', async () => {
+            const memory = {
+                matcher: 'error.retryAt > timing.startedAt && args[0] == "order-1"',
+                builder: { steps: [], outcomeExpression: '{"type": "result", "result": 5}' },
+            }
+            const { config: investigationProvider, requestBodies } = scriptedProvider('claude', [{ answer: { ...ANSWER, memory } }])
+            const options: AiInvestigationOptions = { resultSchema: z.number(), investigationProvider, memory: { confirmationsRequired: 1 } }
+            const coreFunction = createCoreFunction(options)
+            const memoryStore = new InProcessMemoryStore()
+            const failedCall = { ...ctx, error: Object.assign(new Error('429'), { retryAt: new Date(ctx.timing.startedAt.getTime() + 1) }) }
+
+            await expect(runAiInvestigation(failedCall, options, coreFunction, memoryStore)).resolves.toBe(5)
+            await expect(runAiInvestigation(failedCall, options, coreFunction, memoryStore)).resolves.toBe(5)
+
+            expect(requestBodies).toHaveLength(1)
+        })
+
+        it.each(['get', 'set'] as const)('should fail the investigation with the store\'s error when its %s fails', async (failingFunction) => {
+            const store = new InProcessMemoryStore()
+            jest.spyOn(store, failingFunction).mockRejectedValue(new Error('connection lost'))
+            const answer = { ...ANSWER, memory: { matcher: 'true', builder: { steps: [], outcomeExpression: '{"type": "result", "result": 5}' } } }
+            const { config: investigationProvider } = scriptedProvider('claude', [{ answer }])
+            const options: AiInvestigationOptions = { resultSchema: z.number(), investigationProvider, memory: {} }
+
+            await expect(runAiInvestigation(ctx, options, createCoreFunction(options), store)).rejects.toThrow('connection lost')
+        })
+    })
+
+    describe('aborted signal', () => {
         const reason = new Error('cancelled')
-        const onAiInvestigationEnd = jest.fn()
-        useOutcome({ type: 'resultTool', explanation: 'test explanation', toolName: 'submit', input: {} })
-        const ctx = buildInvestigationContext(new Error('boom'), mockMethodDescriptor(), undefined, [], mockCallTiming())
 
-        await expect(runAiInvestigation(ctx, {
-            investigationProvider,
-            resultTools: [defineTool({
+        it('should reach the limiter, and stop a request the limiter allows too late', async () => {
+            const controller = new AbortController()
+            const run = jest.fn(async (task: () => Promise<unknown>) => {
+                controller.abort(reason)
+                return await task()
+            })
+
+            await expect(investigate({ limiter: { run } as InvestigationLimiterLike }, { signal: controller.signal })).rejects.toBe(reason)
+
+            expect(run).toHaveBeenCalledWith(expect.any(Function), controller.signal)
+            expect(fetchAnswer).not.toHaveBeenCalled()
+        })
+
+        it('should end a running request instead of sending it again', async () => {
+            const controller = new AbortController()
+            const fetchUntilAborted = jest.fn((_url: unknown, init?: RequestInit) => new Promise<never>((_resolve, reject) => {
+                init?.signal?.addEventListener('abort', () => {
+                    reject(new Error('aborted'))
+                })
+                controller.abort(reason)
+            }))
+
+            await expect(investigate({ fetch: fetchUntilAborted }, { signal: controller.signal })).rejects.toBe(reason)
+
+            expect(fetchUntilAborted).toHaveBeenCalledTimes(1)
+        })
+    })
+
+    it('should wait and try again when the provider can\'t be reached, then say why', async () => {
+        const unreachable = jest.fn(() => Promise.reject(new TypeError('fetch failed', { cause: new Error('connect ECONNREFUSED') })))
+
+        await expect(investigate({ fetch: unreachable })).rejects.toThrow('fetch failed: connect ECONNREFUSED')
+
+        expect(unreachable).toHaveBeenCalledTimes(3)
+        expect(jest.mocked(sleep).mock.calls.map(([milliseconds]) => milliseconds)).toEqual([2_000, 4_000])
+    })
+
+    describe('outcome', () => {
+        it('should be logged with its explanation and passed to onAiInvestigationEnd', async () => {
+            const info = jest.fn()
+            const onAiInvestigationEnd = jest.fn()
+            const options: AiInvestigationOptions = { resultSchema: z.number(), investigationProvider: { ...config, fetch: fetchAnswer }, onAiInvestigationEnd }
+            const logger = new Logger({ logger: { ...console, info }, verbosity: 'high' })
+
+            await runAiInvestigation(ctx, options, createCoreFunction(options), new InProcessMemoryStore(), logger)
+
+            expect(info).toHaveBeenCalledWith('[ssandir/trypatch] Investigation of Billing.getPrice ended with outcome result from investigation', 'the service renamed price')
+            expect(onAiInvestigationEnd).toHaveBeenCalledWith(ctx, { type: 'result', result: 5, explanation: 'the service renamed price', source: 'investigation' })
+        })
+
+        it('should be discarded when onAiInvestigationEnd throws', async () => {
+            const callbackError = new Error('value rejected')
+
+            await expect(investigate({ onAiInvestigationEnd: () => Promise.reject(callbackError) })).rejects.toBe(callbackError)
+        })
+
+        it('should not reach onAiInvestigationEnd once the call aborted', async () => {
+            const controller = new AbortController()
+            const reason = new Error('cancelled')
+            const onAiInvestigationEnd = jest.fn()
+            const { config: { fetch } } = scriptedProvider('claude', [{ answer: { outcome: { type: 'resultTool', explanation: 'x', toolName: 'submit', input: {} } } }])
+            const submit = defineTool({
                 name: 'submit',
-                description: 'Submit the result',
+                description: 'Submits.',
                 execute: () => {
                     controller.abort(reason)
-                    return 'submitted'
+                    return 7
                 },
-            })],
-            onAiInvestigationEnd,
-        }, undefined, controller.signal)).rejects.toBe(reason)
-        expect(onAiInvestigationEnd).not.toHaveBeenCalled()
-    })
+            })
 
-    it('should close MCP clients when the provider call fails', async () => {
-        const close = jest.fn().mockResolvedValue(undefined)
-        // Only the two methods the connection uses are mocked.
-        jest.mocked(createMCPClient).mockResolvedValue({ tools: jest.fn().mockResolvedValue({}), close } as unknown as MCPClient)
-        jest.mocked(createLanguageModel).mockReturnValue(new MockLanguageModelV4({ doGenerate: () => Promise.reject(new Error('provider down')) }))
-        const ctx = buildInvestigationContext(new Error('boom'), mockMethodDescriptor(), undefined, [], mockCallTiming())
+            await expect(investigate({ fetch: fetch!, resultTools: [submit], onAiInvestigationEnd }, { signal: controller.signal })).rejects.toBe(reason)
 
-        await expect(runAiInvestigation(ctx, {
-            investigationProvider,
-            mcpServers: [{ name: 'grafana', type: 'http', url: 'https://mcp.internal/grafana' }],
-        })).rejects.toThrow('provider down')
-        expect(close).toHaveBeenCalledTimes(1)
-    })
-
-    it('should redact investigation prompts by default before calling the provider', async () => {
-        const schema = z.object({
-            inStock: z.boolean(),
-        })
-        const secret = 'sk-live-abcdefghijklmnopqrstuvwx'
-        const ctx = buildInvestigationContext(
-            new Error(`request failed with ${secret}`),
-            mockMethodDescriptor('charge'),
-            undefined,
-            [{ authorization: secret }],
-            mockCallTiming(),
-        )
-        const model = useOutcome({ type: 'result', explanation: 'test explanation', result: { inStock: false } })
-
-        await runAiInvestigation(ctx, {
-            resultSchema: schema,
-            investigationProvider,
+            expect(onAiInvestigationEnd).not.toHaveBeenCalled()
         })
 
-        const userPrompt = promptText(model.doGenerateCalls[0], 'user')
+        it('should fit a Zod schema with string formats', async () => {
+            const order = { email: 'buyer@example.com', id: '123e4567-e89b-12d3-a456-426614174000', placedAt: '2026-10-09T08:15:00Z' }
+            const { config: { fetch } } = scriptedProvider('claude', [{ answer: { outcome: { ...ANSWER.outcome, result: order } } }])
 
-        expect(userPrompt).not.toContain(secret)
-        expect(userPrompt).toContain('charge')
-    })
-
-    it('should send prompts unredacted when redactConfig is false', async () => {
-        const secret = 'sk-live-abcdefghijklmnopqrstuvwx'
-        const ctx = buildInvestigationContext(new Error(`request failed with ${secret}`), mockMethodDescriptor('charge'), undefined, [], mockCallTiming())
-        const model = useOutcome({ type: 'result', explanation: 'test explanation', result: { inStock: false } })
-
-        await runAiInvestigation(ctx, {
-            resultSchema: z.object({ inStock: z.boolean() }),
-            investigationProvider,
-            redactConfig: false,
+            await expect(investigate({
+                fetch: fetch!,
+                resultSchema: z.object({ email: z.email(), id: z.uuid(), placedAt: z.iso.datetime() }),
+            })).resolves.toEqual(order)
         })
-
-        expect(promptText(model.doGenerateCalls[0], 'user')).toContain(secret)
     })
 
+    it('should send secrets only when redactConfig is false', async () => {
+        const failedCall = { ...ctx, error: new Error('no price for jane@example.com') }
+
+        await investigate({}, { failedCall })
+        await investigate({ redactConfig: false }, { failedCall })
+
+        expect(JSON.stringify(requestBody(fetchAnswer, 0))).not.toContain('jane@example.com')
+        expect(JSON.stringify(requestBody(fetchAnswer, 1))).toContain('jane@example.com')
+    })
+
+    it('should parse a JSON-encoded result when there is no resultSchema', async () => {
+        const { config: investigationProvider } = scriptedProvider('claude', [{ answer: { outcome: { ...ANSWER.outcome, result: '{"inStock":true}' } } }])
+        const options = { investigationProvider }
+
+        await expect(runAiInvestigation(ctx, options, createCoreFunction(options), new InProcessMemoryStore())).resolves.toEqual({ inStock: true })
+    })
+
+    it('should reject options no investigation could work with', () => {
+        expect(() => createCoreFunction({ investigationProvider: config, redactConfig: { disable: ['emial'] } }))
+            .toThrow(new TrypatchConfigError('There is no redaction detector or tag named emial'))
+    })
 })

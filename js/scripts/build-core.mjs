@@ -20,7 +20,9 @@ execFileSync('npx', [
 ], { cwd: jsFolder, stdio: 'inherit' })
 
 const compressedCore = brotliCompressSync(readFileSync(`${generatedFolder}/core_bg.wasm`))
-writeFileSync(`${generatedFolder}/compressedCore.ts`, `export const compressedCore: string = '${compressedCore.toString('base64')}'\n`)
+// CommonJS, because both module formats can load it, so the package needs only one copy.
+writeFileSync(`${generatedFolder}/compressedCore.cjs`, `exports.compressedCore = '${compressedCore.toString('base64')}'\n`)
+writeFileSync(`${generatedFolder}/compressedCore.d.cts`, 'export declare const compressedCore: string\n')
 // Vite would put them in the package a second time.
 rmSync(`${generatedFolder}/core_bg.wasm`)
 rmSync(`${generatedFolder}/core_bg.wasm.d.ts`)

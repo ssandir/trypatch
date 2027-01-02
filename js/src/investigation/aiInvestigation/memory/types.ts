@@ -1,9 +1,3 @@
-import type { ResolvedOutcome } from '../../../types'
-import type { InvestigationOutcome, OutcomeSchema, SourcedOutcome } from '../outcomeSchema'
-import type { ConversationRunner } from '../providers/languageModel/conversationRunner'
-import type { OutcomeCheckContext } from '../outcomeBuilder'
-import type { MemoryEntry } from './entries'
-
 /**
  * Where {@link AiInvestigationOptions.memory} keeps what it learned: a `Keyv` instance works as is, or wrap Redis,
  * DynamoDB, S3 or similar. Memory reads and rewrites one string value per namespace, so concurrent writers may overwrite
@@ -37,35 +31,11 @@ export type InvestigationMemoryOptions = {
     /**
      * How many calls a remembered matcher may wrongly accept, each found by a confirmation and kept out by adjusting it,
      * before the entry is forgotten instead.
-     * @defaultValue `5`
+     * @defaultValue `3`
      */
     maxNonMatchingCalls?: number
     /** Shares memory across processes or keeps it across restarts; each decorated method otherwise keeps its own in this process. */
     store?: InvestigationMemoryStore
     /** Required with {@link store}: the key part that keeps this method's memory apart from others in the same store. */
     namespace?: string
-}
-
-export type MemoryOptionsWithDefaults = Required<InvestigationMemoryOptions>
-
-/** A failed call and what memory needs to resolve its outcome: the call's data, the investigation prompt and schemas, model conversations and outcome resolution. */
-export type OutcomeRequest<Result = unknown> = OutcomeCheckContext & {
-    /** The investigation prompt, which memory extends with its own instructions. */
-    userPrompt: string
-    outcomeSchema: OutcomeSchema
-    conversationRunner: Pick<ConversationRunner, 'run'>
-    /** The call's signal, so a builder that fails because the call aborted doesn't count against its entry. */
-    signal: AbortSignal | undefined
-    /** Applies the outcome memory settled on; rejects only with the abort reason. */
-    resolveOutcome: (sourcedOutcome: SourcedOutcome) => Promise<ResolvedOutcome<Result>>
-}
-
-export type LearnedOutcome = {
-    outcome: InvestigationOutcome
-    /** `undefined` when the model declined to remember the failure or its expressions kept failing their check. */
-    expressions: Pick<MemoryEntry, 'matcher' | 'builder'> | undefined
-}
-
-export type AdjustedExpressions = Pick<MemoryEntry, 'matcher' | 'builder'> & {
-    acceptsCurrentCall: boolean
 }

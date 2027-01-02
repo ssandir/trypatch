@@ -1,7 +1,6 @@
-import { MockLanguageModelV4 } from 'ai/test'
 import { z } from 'zod/v4'
-import { investigateError, runInvestigation } from './runInvestigation'
-import { buildInvestigationContext } from './investigationContext'
+import { createInvestigate } from './createInvestigate'
+import { runInvestigation } from './runInvestigation'
 import {
     TrypatchCannotDetermineError,
     TrypatchFatalError,
@@ -16,16 +15,11 @@ import type { InvestigationLimiterLike } from './aiInvestigation/limiter'
 import type { InvestigationContext, TrypatchOptions } from '../types'
 import { mockMethodDescriptor } from '../test/mockMethodDecoratorContext'
 import { mockTimeoutSignal } from '../test/abort'
-import { mockLanguageModel, mockOutcomeTurn } from '../test/mockLanguageModel'
-import { createLanguageModel } from './aiInvestigation/providers/languageModel/createLanguageModel'
+import { mockOutcomeFromProvider } from '../test/mockOutcomeFromProvider'
 import { mockCallTiming } from '../test/mockCallTiming'
 
-jest.mock('./aiInvestigation/providers/languageModel/createLanguageModel')
-
-function useOutcome (outcome: unknown): ReturnType<typeof mockLanguageModel> {
-    const model = mockLanguageModel(mockOutcomeTurn(outcome))
-    jest.mocked(createLanguageModel).mockReturnValue(model)
-    return model
+async function investigateFailedCall (error: unknown, options: TrypatchOptions<any, any>, logger = new Logger(), args: unknown[] = []): Promise<unknown> {
+    return await runInvestigation(error, options, createInvestigate(options, logger), logger, mockMethodDescriptor(), undefined, args, mockCallTiming())
 }
 
 describe('runInvestigation', () => {
@@ -40,9 +34,9 @@ describe('runInvestigation', () => {
         })
 
         it('should return parsed investigation results', async () => {
-            useOutcome({ type: 'result', explanation: 'test explanation', result: { inStock: true } })
+            mockOutcomeFromProvider({ type: 'result', explanation: 'test explanation', result: { inStock: true } })
 
-            const result = await runInvestigation(
+            const result = await investigateFailedCall(
                 new Error('original'),
                 {
                     aiInvestigation: {
@@ -54,10 +48,6 @@ describe('runInvestigation', () => {
                     },
                 },
                 new Logger(),
-                mockMethodDescriptor(),
-                undefined,
-                [],
-                mockCallTiming(),
             )
 
             expect(result).toEqual({ inStock: true })
@@ -71,11 +61,9 @@ describe('runInvestigation', () => {
                 error: jest.fn(),
                 debug: jest.fn(),
             }
-            jest.mocked(createLanguageModel).mockReturnValue(new MockLanguageModelV4({
-                doGenerate: () => Promise.reject(new Error('provider down')),
-            }))
+            jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('no access', { status: 401 }))
 
-            await expect(runInvestigation(
+            await expect(investigateFailedCall(
                 originalError,
                 {
                     aiInvestigation: {
@@ -90,10 +78,6 @@ describe('runInvestigation', () => {
                     logger: loggerLike,
                     verbosity: 'high',
                 }),
-                mockMethodDescriptor(),
-                undefined,
-                [],
-                mockCallTiming(),
             )).rejects.toBe(originalError)
             expect(loggerLike.error).toHaveBeenCalledWith('[ssandir/trypatch] Investigation failed, rethrowing the original error', expect.any(Error))
         })
@@ -106,7 +90,7 @@ describe('runInvestigation', () => {
                 error: jest.fn(),
                 debug: jest.fn(),
             }
-            const model = useOutcome({ type: 'result', explanation: 'test explanation', result: { inStock: true } })
+            const { requestBodies } = mockOutcomeFromProvider({ type: 'result', explanation: 'test explanation', result: { inStock: true } })
             const onAiInvestigationEnd = jest.fn()
             let limiterCalls = 0
             const limiter: InvestigationLimiterLike = {
@@ -118,7 +102,7 @@ describe('runInvestigation', () => {
                     return await task()
                 },
             }
-            const investigate = (): Promise<unknown> => runInvestigation(
+            const investigate = (): Promise<unknown> => investigateFailedCall(
                 originalError,
                 {
                     aiInvestigation: {
@@ -129,16 +113,12 @@ describe('runInvestigation', () => {
                     },
                 },
                 new Logger({ logger: loggerLike, verbosity: 'high' }),
-                mockMethodDescriptor(),
-                undefined,
-                [],
-                mockCallTiming(),
             )
 
             await expect(investigate()).resolves.toEqual({ inStock: true })
             await expect(investigate()).rejects.toBe(originalError)
 
-            expect(model.doGenerateCalls).toHaveLength(1)
+            expect(requestBodies).toHaveLength(1)
             expect(onAiInvestigationEnd).toHaveBeenCalledTimes(1)
             expect(loggerLike.warn).toHaveBeenCalledWith(
                 '[ssandir/trypatch] Investigation skipped, rethrowing the original error: No free limiter slot',
@@ -149,7 +129,7 @@ describe('runInvestigation', () => {
 
         describe('with a limiter and an aborted signal', () => {
             const reason = new Error('cancelled')
-            const investigate = (limiter: InvestigationLimiterLike, signal: AbortSignal): Promise<unknown> => runInvestigation(
+            const investigate = (limiter: InvestigationLimiterLike, signal: AbortSignal): Promise<unknown> => investigateFailedCall(
                 originalError,
                 {
                     getSignal: () => signal,
@@ -160,14 +140,10 @@ describe('runInvestigation', () => {
                     },
                 },
                 new Logger(),
-                mockMethodDescriptor(),
-                undefined,
-                [],
-                mockCallTiming(),
             )
 
             it('should pass the call\'s signal to the limiter, so its abort ends a wait for a slot', async () => {
-                const model = useOutcome({ type: 'result', explanation: 'test explanation', result: { inStock: true } })
+                const { requestBodies } = mockOutcomeFromProvider({ type: 'result', explanation: 'test explanation', result: { inStock: true } })
                 const controller = new AbortController()
                 const waitingLimiter: InvestigationLimiterLike = {
                     run: (_task, signal) => new Promise<never>((_resolve, reject) => {
@@ -179,11 +155,11 @@ describe('runInvestigation', () => {
                 }
 
                 await expect(investigate(waitingLimiter, controller.signal)).rejects.toBe(reason)
-                expect(model.doGenerateCalls).toHaveLength(0)
+                expect(requestBodies).toHaveLength(0)
             })
 
             it('should not start the provider call when a limiter runs it after the signal aborted', async () => {
-                const model = useOutcome({ type: 'result', explanation: 'test explanation', result: { inStock: true } })
+                const { requestBodies } = mockOutcomeFromProvider({ type: 'result', explanation: 'test explanation', result: { inStock: true } })
                 const controller = new AbortController()
                 const lateLimiter: InvestigationLimiterLike = {
                     run: async (task) => {
@@ -193,7 +169,7 @@ describe('runInvestigation', () => {
                 }
 
                 await expect(investigate(lateLimiter, controller.signal)).rejects.toBe(reason)
-                expect(model.doGenerateCalls).toHaveLength(0)
+                expect(requestBodies).toHaveLength(0)
             })
         })
 
@@ -207,7 +183,7 @@ describe('runInvestigation', () => {
             }
             const timeout = mockTimeoutSignal()
 
-            await expect(runInvestigation(
+            await expect(investigateFailedCall(
                 originalError,
                 {
                     getSignal: () => new AbortController().signal,
@@ -223,10 +199,6 @@ describe('runInvestigation', () => {
                     logger: loggerLike,
                     verbosity: 'high',
                 }),
-                mockMethodDescriptor(),
-                undefined,
-                [],
-                mockCallTiming(),
             )).rejects.toBe(originalError)
             expect(timeout).toHaveBeenCalledWith(20)
             expect(loggerLike.error).toHaveBeenCalledWith('[ssandir/trypatch] Investigation failed, rethrowing the original error', expect.any(TrypatchTimeoutError))
@@ -242,14 +214,12 @@ describe('runInvestigation', () => {
             }
             const controller = new AbortController()
             const reason = new Error('cancelled')
-            jest.mocked(createLanguageModel).mockReturnValue(new MockLanguageModelV4({
-                doGenerate: () => {
-                    controller.abort(reason)
-                    return new Promise<never>(() => undefined)
-                },
-            }))
+            jest.spyOn(globalThis, 'fetch').mockImplementation(() => {
+                controller.abort(reason)
+                return new Promise<never>(() => undefined)
+            })
 
-            await expect(runInvestigation(
+            await expect(investigateFailedCall(
                 new Error('original'),
                 {
                     getSignal: () => controller.signal,
@@ -264,10 +234,6 @@ describe('runInvestigation', () => {
                     logger: loggerLike,
                     verbosity: 'high',
                 }),
-                mockMethodDescriptor(),
-                undefined,
-                [],
-                mockCallTiming(),
             )).rejects.toBe(reason)
             expect(loggerLike.error).not.toHaveBeenCalled()
         })
@@ -277,14 +243,11 @@ describe('runInvestigation', () => {
             const signalFactory = jest.fn((ctx: InvestigationContext) => (ctx.args[0] as { signal: AbortSignal }).signal)
             const investigate = jest.fn(() => Promise.resolve('done'))
 
-            await runInvestigation(
+            await investigateFailedCall(
                 new Error('original'),
                 { getSignal: signalFactory, customInvestigation: { investigate } },
                 new Logger(),
-                mockMethodDescriptor(),
-                undefined,
                 [{ signal: controller.signal }],
-                mockCallTiming(),
             )
 
             expect(signalFactory).toHaveBeenCalledTimes(1)
@@ -302,14 +265,11 @@ describe('runInvestigation', () => {
                 return Promise.resolve('done')
             })
 
-            await runInvestigation(
+            await investigateFailedCall(
                 originalError,
                 { onInvestigationStart, deployContext: { commit: '3f2a9c1' }, customInvestigation: { investigate } },
                 new Logger(),
-                mockMethodDescriptor(),
-                undefined,
                 ['arg'],
-                mockCallTiming(),
             )
 
             expect(onInvestigationStart).toHaveBeenCalledWith(expect.objectContaining({
@@ -331,7 +291,7 @@ describe('runInvestigation', () => {
             const startError = new Error('reporter down')
             const investigate = jest.fn()
 
-            await expect(runInvestigation(
+            await expect(investigateFailedCall(
                 originalError,
                 {
                     onInvestigationStart: () => Promise.reject(startError),
@@ -341,10 +301,6 @@ describe('runInvestigation', () => {
                     logger: loggerLike,
                     verbosity: 'high',
                 }),
-                mockMethodDescriptor(),
-                undefined,
-                [],
-                mockCallTiming(),
             )).rejects.toBe(originalError)
             expect(investigate).not.toHaveBeenCalled()
             expect(loggerLike.error).toHaveBeenCalledWith('[ssandir/trypatch] Investigation failed, rethrowing the original error', startError)
@@ -360,7 +316,7 @@ describe('runInvestigation', () => {
             }
             const investigate = jest.fn(() => Promise.resolve('done'))
 
-            await expect(runInvestigation(
+            await expect(investigateFailedCall(
                 originalError,
                 {
                     getSignal: () => {
@@ -372,17 +328,13 @@ describe('runInvestigation', () => {
                     logger: loggerLike,
                     verbosity: 'high',
                 }),
-                mockMethodDescriptor(),
-                undefined,
-                [],
-                mockCallTiming(),
             )).rejects.toBe(originalError)
             expect(investigate).not.toHaveBeenCalled()
             expect(loggerLike.error).toHaveBeenCalledWith('[ssandir/trypatch] Investigation failed, rethrowing the original error', expect.objectContaining({ message: 'no signal' }))
         })
 
         it('should let a TrypatchFatalError propagate instead of the original error', async () => {
-            await expect(runInvestigation(
+            await expect(investigateFailedCall(
                 new Error('original'),
                 {
                     customInvestigation: {
@@ -392,17 +344,13 @@ describe('runInvestigation', () => {
                     },
                 },
                 new Logger(),
-                mockMethodDescriptor(),
-                undefined,
-                [],
-                mockCallTiming(),
             )).rejects.toThrow(TrypatchFatalError)
         })
 
         it('should let a registered custom investigation error propagate instead of the original error', async () => {
             class RetryableError extends Error {}
 
-            await expect(runInvestigation(
+            await expect(investigateFailedCall(
                 new Error('original'),
                 {
                     customInvestigation: {
@@ -413,10 +361,6 @@ describe('runInvestigation', () => {
                     },
                 },
                 new Logger(),
-                mockMethodDescriptor(),
-                undefined,
-                [],
-                mockCallTiming(),
             )).rejects.toThrow(RetryableError)
         })
 
@@ -429,7 +373,7 @@ describe('runInvestigation', () => {
                 debug: jest.fn(),
             }
 
-            await expect(runInvestigation(
+            await expect(investigateFailedCall(
                 originalError,
                 {
                     customInvestigation: {
@@ -442,10 +386,6 @@ describe('runInvestigation', () => {
                     logger: loggerLike,
                     verbosity: 'high',
                 }),
-                mockMethodDescriptor(),
-                undefined,
-                [],
-                mockCallTiming(),
             )).rejects.toBe(originalError)
             expect(loggerLike.error).toHaveBeenCalledWith('[ssandir/trypatch] Investigation failed, rethrowing the original error', expect.any(Error))
         })
@@ -457,9 +397,9 @@ describe('runInvestigation', () => {
                 }
             }
 
-            useOutcome({ type: 'error', explanation: 'test explanation', error: 'RetryableError', errorSchema: { reason: 'network blip' } })
+            mockOutcomeFromProvider({ type: 'error', explanation: 'test explanation', error: 'RetryableError', errorSchema: { reason: 'network blip' } })
 
-            await expect(runInvestigation(
+            await expect(investigateFailedCall(
                 new Error('original'),
                 {
                     aiInvestigation: {
@@ -476,10 +416,6 @@ describe('runInvestigation', () => {
                     },
                 },
                 new Logger(),
-                mockMethodDescriptor(),
-                undefined,
-                [],
-                mockCallTiming(),
             )).rejects.toThrow(RetryableError)
         })
 
@@ -497,9 +433,9 @@ describe('runInvestigation', () => {
                 error: jest.fn(),
                 debug: jest.fn(),
             }
-            useOutcome({ type: 'error', explanation: 'test explanation', error: 'RetryableError', errorSchema: { reason: 'network blip' } })
+            mockOutcomeFromProvider({ type: 'error', explanation: 'test explanation', error: 'RetryableError', errorSchema: { reason: 'network blip' } })
 
-            await expect(runInvestigation(
+            await expect(investigateFailedCall(
                 originalError,
                 {
                     aiInvestigation: {
@@ -518,10 +454,6 @@ describe('runInvestigation', () => {
                     logger: loggerLike,
                     verbosity: 'high',
                 }),
-                mockMethodDescriptor(),
-                undefined,
-                [],
-                mockCallTiming(),
             )).rejects.toBe(originalError)
             expect(loggerLike.error).toHaveBeenCalledWith('[ssandir/trypatch] Investigation failed, rethrowing the original error', expect.any(Error))
         })
@@ -537,9 +469,9 @@ describe('runInvestigation', () => {
                 error: jest.fn(),
                 debug: jest.fn(),
             }
-            useOutcome({ type: outcomeType, explanation: 'test explanation', reason: 'not enough information' })
+            mockOutcomeFromProvider({ type: outcomeType, explanation: 'test explanation', reason: 'not enough information' })
 
-            await expect(runInvestigation(
+            await expect(investigateFailedCall(
                 originalError,
                 {
                     aiInvestigation: {
@@ -554,86 +486,40 @@ describe('runInvestigation', () => {
                     logger: loggerLike,
                     verbosity: 'high',
                 }),
-                mockMethodDescriptor(),
-                undefined,
-                [],
-                mockCallTiming(),
             )).rejects.toBe(originalError)
             expect(loggerLike.error).toHaveBeenCalledWith('[ssandir/trypatch] Investigation failed, rethrowing the original error', expect.any(errorClass))
-        })
-    })
-
-    describe('investigateError', () => {
-        it('should use custom investigate override when provided', async () => {
-            const options: TrypatchOptions = {
-                customInvestigation: {
-                    investigate: () => Promise.resolve({ inStock: true }),
-                },
-            }
-
-            const result = await investigateError(
-                buildInvestigationContext(new Error('x'), mockMethodDescriptor(), undefined, [], mockCallTiming()),
-                options,
-            )
-
-            expect(result).toEqual({ inStock: true })
         })
 
         it('should abort the signal passed to custom investigate when the caller aborts', async () => {
             const controller = new AbortController()
-            let received: AbortSignal | undefined
-            const investigate = jest.fn((_ctx: unknown, { signal }: { signal?: AbortSignal }) => {
-                received = signal
-                return Promise.resolve('done')
-            })
-            const ctx = buildInvestigationContext(new Error('x'), mockMethodDescriptor(), undefined, [], mockCallTiming())
+            const investigate = jest.fn((_ctx: unknown, _options: { signal: AbortSignal }) => Promise.resolve('done'))
 
-            await investigateError(ctx, { customInvestigation: { investigate } }, undefined, controller.signal)
+            await investigateFailedCall(originalError, { getSignal: () => controller.signal, customInvestigation: { investigate } })
             controller.abort()
 
-            expect(received?.aborted).toBe(true)
-        })
-
-        it('should time out a custom investigation', async () => {
-            const ctx = buildInvestigationContext(new Error('x'), mockMethodDescriptor(), undefined, [], mockCallTiming())
-            const timeout = mockTimeoutSignal()
-
-            await expect(investigateError(ctx, {
-                timeoutMs: 10,
-                customInvestigation: { investigate: jest.fn() },
-            })).rejects.toBeInstanceOf(TrypatchTimeoutError)
-            expect(timeout).toHaveBeenCalledWith(10)
+            expect(investigate.mock.calls[0]?.[1].signal.aborted).toBe(true)
         })
 
         it('should not call the AI provider when the signal is already aborted', async () => {
-            const model = useOutcome({ type: 'result', explanation: 'test explanation', result: 'unused' })
-            const ctx = buildInvestigationContext(new Error('x'), mockMethodDescriptor(), undefined, [], mockCallTiming())
+            const { requestBodies } = mockOutcomeFromProvider({ type: 'result', explanation: 'test explanation', result: 'unused' })
 
-            await expect(investigateError(ctx, {
-                aiInvestigation: {
-                    investigationProvider: {
-                        provider: 'openai',
-                        apiKey: 'test-key',
-                    },
-                },
-            }, undefined, AbortSignal.abort(new Error('cancelled')))).rejects.toThrow('cancelled')
-            expect(model.doGenerateCalls).toHaveLength(0)
+            await expect(investigateFailedCall(originalError, {
+                getSignal: () => AbortSignal.abort(new Error('cancelled')),
+                aiInvestigation: { investigationProvider: { provider: 'openai', apiKey: 'test-key' } },
+            })).rejects.toThrow('cancelled')
+            expect(requestBodies).toHaveLength(0)
         })
 
         it('should run result tools under the investigation timeoutMs', async () => {
-            useOutcome({ type: 'resultTool', explanation: 'test explanation', toolName: 'submit', input: {} })
-            const ctx = buildInvestigationContext(new Error('x'), mockMethodDescriptor(), undefined, [], mockCallTiming())
+            mockOutcomeFromProvider({ type: 'resultTool', explanation: 'test explanation', toolName: 'submit', input: {} })
             const timeoutController = new AbortController()
             const timeout = jest.spyOn(AbortSignal, 'timeout').mockReturnValue(timeoutController.signal)
             let resultToolSignal: AbortSignal | undefined
 
-            await investigateError(ctx, {
+            await investigateFailedCall(originalError, {
                 timeoutMs: 20,
                 aiInvestigation: {
-                    investigationProvider: {
-                        provider: 'openai',
-                        apiKey: 'test-key',
-                    },
+                    investigationProvider: { provider: 'openai', apiKey: 'test-key' },
                     resultTools: [defineTool({
                         name: 'submit',
                         description: 'Submit the result',

@@ -58,7 +58,7 @@ jobs:
       group: e2e-${{ github.event.issue.number }}-${{ matrix.language }}
       cancel-in-progress: true
     runs-on: ubuntu-latest
-    # Python compiles the core first.
+    # Both languages compile the core first.
     timeout-minutes: 20
     environment: e2e
     permissions:
@@ -87,6 +87,9 @@ jobs:
           ref: ${{ steps.pr.outputs.sha }}
           persist-credentials: false
 
+      # Installs the version in rust-toolchain.toml.
+      - run: rustup toolchain install
+
       - if: ${{ matrix.language == 'js' }}
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -96,13 +99,12 @@ jobs:
       - if: ${{ matrix.language == 'js' }}
         run: npm --prefix js ci
       - if: ${{ matrix.language == 'js' }}
+        run: npm --prefix js run build:core
+      - if: ${{ matrix.language == 'js' }}
         run: npm --prefix js/e2e test
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 
-      # Installs the version in rust-toolchain.toml.
-      - if: ${{ matrix.language == 'python' }}
-        run: rustup toolchain install
       - if: ${{ matrix.language == 'python' }}
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
